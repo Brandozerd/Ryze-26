@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
+import { pickCard } from "../lib/fallback-deck";
 
 type Q = { type: "mcq" | "short" | "apply"; prompt: string; options: string[] | null; answer: string; hint: string };
 type Lesson = { title: string; explanation: string; svg: string | null; question: Q };
@@ -21,19 +22,33 @@ export default function Learn() {
   const [showHint, setShowHint] = useState(false);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
+  const [notes, setNotes] = useState("");
+  const [offline, setOffline] = useState(false);
+  const [seenNotice, setSeenNotice] = useState(true);
+  useEffect(() => { setSeenNotice(localStorage.getItem("tb-notice") === "1"); }, []);
   const [spend, setSpend] = useState({ usd: 0, calls: 0, ms: 0 });
   // Accuracy per question type persists across sessions so steering has real data.
   useEffect(() => { const s = localStorage.getItem("tb-stats"); if (s) setStats(JSON.parse(s)); }, []);
   useEffect(() => { if (Object.keys(stats).length) localStorage.setItem("tb-stats", JSON.stringify(stats)); }, [stats]);
   const track = (u?: { usd: number; ms: number }) => u && setSpend((p) => ({ usd: p.usd + u.usd, calls: p.calls + 1, ms: p.ms + u.ms }));
 
-  async function load(diff: number, struggled?: string) {
+  async function load(diff: number, struggled?: string, done: string[] = covered, off: boolean = offline) {
     setBusy(true); setLesson(null); setResult(null); setAnswer(""); setShowHint(false);
-    const r = await fetch("/api/lesson", {
-      method: "POST",
-      body: JSON.stringify({ topic, difficulty: diff, drawings, covered, stats, struggled }),
-    });
-    const l = await r.json(); track(l.usage); setLesson(l); setBusy(false);
+    try {
+      if (off) throw new Error("offline");
+      const r = await fetch("/api/lesson", {
+        method: "POST",
+        body: JSON.stringify({ topic, notes, difficulty: diff, drawings, covered: done, stats, struggled }),
+      });
+      if (!r.ok) throw new Error(String(r.status));
+      const l = await r.json(); track(l.usage); setLesson(l);
+    } catch {
+      // AI unreachable: keep the same adaptive rules running on the built-in deck.
+      setOffline(true);
+      const c = pickCard(diff, done, struggled);
+      if (c) setLesson(c); else setDone(true);
+    }
+    setBusy(false);
   }
 
   async function check(choice?: string) {
@@ -46,8 +61,16 @@ export default function Learn() {
       res = { correct: ok, feedback: ok ? "Nice — exactly right." : `Not quite. The answer is “${lesson.question.answer}”.` };
       setAnswer(given);
     } else {
-      const r = await fetch("/api/grade", { method: "POST", body: JSON.stringify({ prompt: lesson.question.prompt, answer: lesson.question.answer, response: given }) });
-      res = await r.json(); track((res as any).usage);
+      try {
+        if (offline) throw new Error("offline");
+        const r = await fetch("/api/grade", { method: "POST", body: JSON.stringify({ prompt: lesson.question.prompt, answer: lesson.question.answer, response: given }) });
+        if (!r.ok) throw new Error(String(r.status));
+        res = await r.json(); track((res as any).usage);
+      } catch {
+        const key = lesson.question.answer.toLowerCase().split(/\W+/).filter((w) => w.length > 3);
+        const ok = key.some((w) => given.toLowerCase().includes(w));
+        res = { correct: ok, feedback: ok ? "Looks right." : `Model answer: ${lesson.question.answer}` };
+      }
     }
     const t = lesson.question.type;
     setStats((s) => ({ ...s, [t]: { right: (s[t]?.right ?? 0) + (res.correct ? 1 : 0), total: (s[t]?.total ?? 0) + 1 } }));
@@ -56,29 +79,38 @@ export default function Learn() {
 
   function next() {
     if (!lesson || !result) return;
-    let diff = difficulty, st = streak, struggled: string | undefined;
+    let diff = difficulty, st = streak, struggled: string | undefined, newCovered = covered;
     if (result.correct) {
-      setCovered((c) => [...c, lesson.title]);
+      newCovered = [...covered, lesson.title]; setCovered(newCovered);
       st += 1;
       if (st >= 2 && diff < 5) { diff += 1; st = 0; } // two in a row → harder
     } else {
       st = 0; diff = Math.max(1, diff - 1); struggled = lesson.title; // wrong → easier, re-teach
     }
     setDifficulty(diff); setStreak(st);
-    if (result.correct && covered.length + 1 >= GOAL) { setDone(true); return; }
-    load(diff, struggled);
+    if (result.correct && newCovered.length >= GOAL) { setDone(true); return; }
+    load(diff, struggled, newCovered);
   }
 
   if (!started) return (
     <main>
-      <h1>Teach-Back</h1>
-      <p className="sub">Bite-sized lessons that adapt to you. Then prove it by teaching it back.</p>
-      <input placeholder="What do you want to learn? e.g. Photosynthesis" value={topic} onChange={(e) => setTopic(e.target.value)} />
+      <h1>Sketchy</h1>
+      <p className="sub">Paste your notes. Learn them as 30-second sketch lessons that get harder when you're cruising and simpler when you slip.</p>
+      {!seenNotice && <div className="card" role="note">
+        <b>What Sketchy stores:</b> nothing on our servers. Your progress stays in this browser only. Your topic and pasted notes are sent to Anthropic's Claude AI to make your cards; don't paste anything private.
+        <div style={{ marginTop: 8 }}><button onClick={() => { localStorage.setItem("tb-notice", "1"); setSeenNotice(true); }}>Got it</button></div>
+      </div>}
+      <input placeholder="Topic, e.g. AP Bio: cellular respiration" value={topic} onChange={(e) => setTopic(e.target.value)} />
+      <textarea rows={5} placeholder="(Optional) paste your class notes or slide text" value={notes} onChange={(e) => setNotes(e.target.value)} />
       <label style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 16 }}>
         <input type="checkbox" style={{ width: "auto", margin: 0 }} checked={drawings} onChange={(e) => setDrawings(e.target.checked)} />
         Teach me with drawings
       </label>
-      <button disabled={!topic.trim()} onClick={() => { setStarted(true); load(1); }}>Start learning</button>
+      <div className="row">
+        <button disabled={!topic.trim()} onClick={() => { setStarted(true); load(1); }}>Start learning</button>
+        <button className="ghost" onClick={() => { setTopic("AP Bio: cellular respiration"); setOffline(true); setStarted(true); load(1, undefined, [], true); }}>Try offline demo</button>
+        <button className="ghost" onClick={() => { localStorage.clear(); location.reload(); }}>Reset my data</button>
+      </div>
     </main>
   );
 
@@ -96,11 +128,11 @@ export default function Learn() {
   return (
     <main>
       <div className="progress"><div style={{ width: `${(covered.length / GOAL) * 100}%` }} /></div>
-      <p className="sub">{topic} · Level {difficulty}/5 · {covered.length}/{GOAL} learned</p>
+      <p className="sub">{topic} · Level {difficulty}/5 · {covered.length}/{GOAL} learned{offline ? " · offline deck" : ""}</p>
       {busy && !lesson && <div className="card">Preparing your next idea…</div>}
       {lesson && <div className="card">
         <h2 style={{ marginTop: 0 }}>{lesson.title}</h2>
-        {lesson.svg && <img className="drawing" alt={lesson.title} src={`data:image/svg+xml;utf8,${encodeURIComponent(lesson.svg)}`} />}
+        {lesson.svg && <img className="drawing" alt={`Sketch: ${lesson.title}`} src={`data:image/svg+xml;utf8,${encodeURIComponent(lesson.svg)}`} />}
         <p style={{ fontSize: 18, lineHeight: 1.5 }}>{lesson.explanation}</p>
         <hr />
         <p><b>{lesson.question.prompt}</b></p>

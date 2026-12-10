@@ -18,7 +18,7 @@ const Lesson = z.object({
 export type LessonT = z.infer<typeof Lesson>;
 
 export async function POST(req: Request) {
-  const { topic, difficulty, drawings, covered, stats, struggled } = await req.json();
+  const { topic, notes, difficulty, drawings, covered, stats, struggled } = await req.json();
   const t0 = Date.now();
   const model = drawings ? REPORT_MODEL : CHAT_MODEL;
   const res = await client.messages.parse({
@@ -32,7 +32,7 @@ ${drawings ? `Always include an SVG drawing: viewBox="0 0 400 260", white backgr
     messages: [{
       role: "user",
       content: `Topic: ${topic}
-Difficulty: ${difficulty}/5
+${notes ? `Student's class notes (teach from these, in this order):\n${notes}\n` : ""}Difficulty: ${difficulty}/5
 Already covered: ${covered.join("; ") || "nothing yet"}
 ${struggled ? `The learner just got this wrong: "${struggled}". Re-teach it a simpler, different way before moving on.` : "Teach the next idea in a logical order."}
 ${steering(stats)}`,
