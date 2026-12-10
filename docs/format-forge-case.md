@@ -11,7 +11,10 @@ Give it a few example questions in any test's format (MCAT, bar exam, SAT, ACT, 
 3. Generate: single questions, a timed section, or a full practice test, in the same format.
 4. Difficulty slider 1-10: changes reasoning steps, trap subtlety and passage density, not just topic. After each answer, the next question adapts (2 right in a row: +1; a miss: -1).
 5. Every question has a worked explanation and the reason each wrong answer is tempting.
-6. Quality guard: a second AI pass checks each question for a single defensible correct answer and factual errors before it is shown; flagged questions are dropped. Students can report a bad question.
+6. Quality guard (built): a separate AI call solves every question WITHOUT the answer key; if its answer doesn't match the key, or it finds a second defensible option, ambiguity or a factual error, the question is thrown out before the student sees it. The screen shows the pipeline: "Generated 3 → solved blind → ambiguity check → 2 passed, 1 thrown out", with the reason for each rejection. Each shown question carries a "Verified: blind solve + ambiguity check" badge and a "Report a problem" button.
+7. Trap labels (built): after answering, every wrong option is labelled with the trap it uses ("Too extreme", "True but irrelevant", "Opposite"), so students learn how tests trick them.
+8. Editable format profile (built): before generating, the student sees the profile (before the question, question style, answer choices, trap types as chips, skills as chips) and can edit any field; generation follows the edited profile.
+9. Planned for the write-up: generate ~50 questions, report the automated pass rate, and have a pre-med/pre-law reviewer spot-check 20; the video uses team-checked questions and shows one live rejection.
 
 ## Honest limits
 - Generated questions are original, not copies of official items; we never reproduce copyrighted test content. Names like SAT, ACT, MCAT and bar exam are used only to describe formats; no affiliation.
@@ -23,15 +26,17 @@ Give it a few example questions in any test's format (MCAT, bar exam, SAT, ACT, 
 Kaplan (MCAT AI tools, 21 practice exams), Achievable (MCAT adaptive plan, $399), Acely (7,500+ SAT questions, adaptive tests), LearnQ.ai (adaptive digital SAT), Varsity Tutors, and many generic AI quiz generators that claim to cover any standardized test. Claimed difference: none we found lets a student paste *any* example questions (including a teacher's own quizzes) and get a visible, editable format profile that drives generation, free, with a quality-check pass.
 
 ## Scope (8 days)
-- Must: 2 presets (SAT Reading/Writing-style, MCAT passage-style) + paste-your-own examples, format profile, question generation, difficulty slider, adaptive next question, explanations, quality-check pass, offline sample set for the demo.
-- Should: full timed test mode, more presets (ACT, bar-style), score report by topic, accessibility (read-aloud, dyslexia font).
+- Must (remaining): live-test on real questions and measure pass rate, extraction-failure fallback (fall back to nearest preset), offline sample set for the demo, data notice.
+- Should: accessibility (read-aloud, dyslexia font, keyboard pass; Day 5), teacher export as printable quiz, skill tracking across sessions.
 - Won't: accounts, score prediction, official content.
 
-## Status
-Started Dec 10 (repo's first commit is Dec 10, inside the event). Not built. Reuses a same-day Next.js prototype with AI routes, cost tracking, structured-output generation and grading, and an offline fallback deck.
+## Status (Dec 10, Day 1)
+Started Dec 10 (repo's first commit is Dec 10, inside the event). Built and compiling: the practice page with 4 presets (SAT, ACT, MCAT, bar/MBE-style) plus paste-your-own custom format, editable format profile, question/practice-test generation with a 1-10 difficulty scale, timed practice-test mode with auto-submit, adaptive drill (2 right: harder; a miss: easier), per-skill score report, explanations, trap labels, the blind-solve + ambiguity quality check with visible pipeline, verified badges, report button, and cost tracking.
+Verified: the full page flow ran in a real browser (Playwright) with stand-in AI responses: editing the profile changed what was sent to the generator, the pipeline showed 3 generated / 2 passed / 1 thrown out with its reason, badges, trap labels, scoring and reporting all worked (screenshot in docs).
+NOT yet verified: live AI calls (no API key in the build environment yet), so real question quality and the real rejection rate are unmeasured. No extraction-failure fallback yet beyond "pick a preset" and the error message.
 
 ## Data
 No accounts; progress saved in the browser. Pasted examples are sent to Anthropic's Claude to build the profile; a notice says so.
 
 ## Plan
-Day 1-2 format profile + generation live; Day 3 slider + adaptivity + explanations; Day 4 quality-check pass; Day 5 five classmates prepping for real tests try it; Day 6 freeze; Day 7 video; Day 8 submit early.
+Day 1 core built (done). Day 2 live AI test + pass-rate measurement + extraction fallback. Day 3-4 offline demo set, data notice, polish. Day 5 accessibility + five classmates prepping for real tests try it. Day 6 freeze. Day 7 video. Day 8 submit early.
