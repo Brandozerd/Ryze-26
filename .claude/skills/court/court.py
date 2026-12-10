@@ -32,12 +32,25 @@ QUICK_JURY = 6
 WAVE = 6
 CREDIT = ("_Made with [/court](https://github.com/alexyc9381/court-skill), a free Claude Code skill by Alex Chen ([@nocodealex](https://instagram.com/nocodealex))._")
 CHARGE = "The case fails as stated: it should not go ahead the way it is described."
+HACK_CHARGE = ("The hackathon project should not be submitted as described: judged by hackathon standards, "
+               "it would not be competitive.")
+HACK_STANDARD = (
+    "Hackathon standard: this is judged as a hackathon entry, not a funded company. Judge it on the usual "
+    "hackathon criteria: innovation, technical execution, educational impact, design and usability, track fit, "
+    "and pitch and demo. A plan, a prototype and a test schedule are normal and acceptable evidence for work "
+    "inside the hackathon window; do not demand production traction, revenue, pricing, legal review or "
+    "long-term user studies. Do still require honest claims, a realistic scope for the team and time, "
+    "a fallback for the riskiest part, and basic care with student data.\n\n")
+
+
+def charge(state):
+    return HACK_CHARGE if state.get("mode") == "hackathon" else CHARGE
 
 
 # ---------- state ----------
 
-def load_jurors():
-    with open(os.path.join(HERE, "jurors.json")) as f:
+def load_jurors(hackathon=False):
+    with open(os.path.join(HERE, "jurors-hackathon.json" if hackathon else "jurors.json")) as f:
         return json.load(f)
 
 
@@ -112,7 +125,12 @@ def brief_text(state, phase, job):
             "everything you know is in the files named below. Use only what is in the record. Never invent "
             "facts, numbers, quotes or sources. Where the record is silent, say what is missing and why it "
             "matters. Write your answer to exactly this file and nothing else:\n\n    %s\n\n"
-            "The charge: %s\n\nThe case file: %s\n\n" % (job["output"], CHARGE, case))
+            "The charge: %s\n\nThe case file: %s\n\n" % (job["output"], charge(state), case))
+    if state.get("mode") == "hackathon":
+        head += HACK_STANDARD
+    if state.get("rubric"):
+        head += ("The official judging rubric and rules, which outrank the general standard above:\n\n%s\n\n"
+                 "Judge against this rubric and these rules.\n\n" % state["rubric"])
     if phase == "opening":
         if job["id"] == "prosecution":
             return head + (
@@ -153,19 +171,25 @@ def brief_text(state, phase, job):
             "WOULD FLIP IF: the one change to the case that would make you vote the other way\n"
             % (idx + 1, len(state["jury"]), juror["name"], juror["lens"], record))
     if phase == "judge":
-        return head + (
+        scorecard = ("## Scorecard\nA table scoring the project on each criterion of the official rubric, using its "
+                     "own marks and score bands, with a total and one short reason per row.\n\n" if state.get("rubric")
+                     else "## Scorecard\nA table scoring the project 1-5 on innovation, technical execution, educational "
+                     "impact, design and usability, track fit, and pitch and demo, each with one short reason.\n\n"
+                     if state.get("mode") == "hackathon" else "")
+        return head + ((
             "You are the JUDGE. The jury has voted and you cannot overturn the vote. Read the case file, the "
             "four statements in %s and %s, every juror's vote in %s, and the count in %s.\n\n"
             "Write these sections, plainly, for someone who has never seen a courtroom:\n\n"
             "## Charges that stuck\nThe 3 objections the jurors cited most, each in one sentence, with how "
             "many jurors leaned on it.\n\n"
             "## What the defense got right\nThe 2 strongest points in the case's favour.\n\n"
+            "%s"
             "## Conditions for acquittal\nThe 3 specific changes that would flip the most votes, built from "
             "the jurors' WOULD FLIP IF lines. Each one is something the user can do this week.\n\n"
             "## The sentence\nOne short paragraph in a judge's voice: what the user should do next.\n\n"
             "250 words at most. Do not repeat the vote count: it is printed above your judgment.\n"
             % (_abs(state, "opening"), _abs(state, "rebuttal"), _abs(state, "jury"),
-               _abs(state, "tally.json")))
+               _abs(state, "tally.json"), scorecard)))
     raise ValueError(phase)
 
 
@@ -224,7 +248,7 @@ def render(state):
     judge = jobs(state, "judge")[0]
     judgment = open(judge["output"]).read().strip() if done(judge) else "_The judge has not ruled yet._"
     lines = ["# The verdict: %s" % verdict_line(t), "",
-             "**The case:** %s" % first, "", "**The charge:** %s" % CHARGE, "",
+             "**The case:** %s" % first, "", "**The charge:** %s" % charge(state), "",
              "## How the jury voted", "", "| Juror | Vote | Why |", "|---|---|---|"]
     for r in t["jurors"]:
         lines.append("| %s | %s | %s |" % (r["juror"], r["vote"], r["reason"].replace("|", "/")))
@@ -254,7 +278,7 @@ def cmd_init(args):
     if not case:
         sys.exit("court: the case file is empty")
     seed = args.seed if args.seed is not None else random.randrange(1, 10 ** 6)
-    jurors = load_jurors()
+    jurors = load_jurors(args.hackathon or bool(args.rubric))
     rng = random.Random(seed)
     jury = jurors[:] if n == len(jurors) else rng.sample(jurors, n)
     rd = os.path.join(ROOT, time.strftime("%Y%m%d-%H%M%S"))
@@ -262,7 +286,8 @@ def cmd_init(args):
         os.makedirs(os.path.join(rd, sub), exist_ok=True)
     with open(os.path.join(rd, "case.md"), "w") as f:
         f.write(case + "\n")
-    state = {"dir": rd, "seed": seed, "jury": jury, "created": time.strftime("%Y-%m-%dT%H:%M:%S")}
+    rubric = open(args.rubric).read().strip() if args.rubric else None
+    state = {"dir": rd, "mode": "hackathon" if (args.hackathon or rubric) else "default", "rubric": rubric, "seed": seed, "jury": jury, "created": time.strftime("%Y-%m-%dT%H:%M:%S")}
     save_state(state)
     with open(LATEST, "w") as f:
         f.write(rd)
@@ -330,6 +355,8 @@ def main(argv=None):
     pi.add_argument("--jury", type=int)
     pi.add_argument("--quick", action="store_true")
     pi.add_argument("--seed", type=int)
+    pi.add_argument("--hackathon", action="store_true", help="hackathon judges and standards")
+    pi.add_argument("--rubric", help="file with the event's official rules and judging rubric (implies --hackathon)")
     for name in ("prompts", "check"):
         sp = sub.add_parser(name)
         sp.add_argument("phase", choices=PHASES)

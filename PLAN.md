@@ -1,39 +1,26 @@
-# Teach-Back: 36h build plan
+# Sketchy: 8-day plan (Ryze Hacks, Dec 10-17, submit by Dec 17 11:45 PM PST)
+
+Scoring: Innovation 20 · Impact 25 · Technical 25 · Design/UX 15 · Presentation 15 (`docs/ryze-rubric.md`).
 
 ## Owners
 | Person | Owns | Done when |
 |---|---|---|
-| A: Frontend | Learn flow UI (`app/app/page.tsx`), report screen, focus and progress polish | A first-time user finishes 6 cards without help |
-| B: Backend | API routes, error handling, prefetching the next card, deploy (Vercel) | No card waits over 4s; failures show a retry, never a hang |
-| C: AI | Lesson, drawing and grading prompts; runs `app/scripts/live-test.mjs` on 5 topics | Live log shows level rising and falling, and re-teaches that are actually simpler |
-| D: Design + pitch | Drawing style in the prompt, slides, demo script, backup video | Rehearsed 3-min pitch and a recorded fallback demo |
+| A: Frontend | Card UI, 85% gauge, recap, accessibility (font toggle, read-aloud, keyboard) | A first-time user finishes 6 cards without help, keyboard-only too |
+| B: Backend | API routes, error handling, prefetching next card, deploy (public demo link) | No card waits over 4s; failures show a retry, never a hang |
+| C: AI | Lesson, sketch and grading prompts; `app/scripts/live-test.mjs` on 5 topics; API key owner | Live log shows level up, hold and down, and re-teaches that are simpler |
+| D: Design + video | Sketch style, visual design, write-up, 3-min demo video | Video and Devpost write-up submitted with Ryze submission ID |
 
 ## Schedule
-| Hours | Milestone |
+| Day | Milestone |
 |---|---|
-| 0–6 | Live adaptive loop runs end to end; first `live-test-log.md` committed |
-| 6–16 | Prompt tuning on 5 topics; drawing quality pass; error states |
-| 16–24 | Teach-Back finale (text first; voice only once text works) |
-| 24–26 | **Feature freeze** |
-| 26–34 | Polish, deploy, record backup demo, rehearse |
-| 34–36 | Submit to Devpost |
+| 1 (Dec 10) | Idea locked, repo, API key; first live run of the loop |
+| 2 | Sketch test on 5 topics: keep sketches or fall back to text |
+| 3-4 | Notes paste, 85% engine, recap; deploy a public link |
+| 5 | Accessibility pass; 5 classmates test it (watch, don't help) |
+| 6 | **Feature freeze**; fix what testers hit |
+| 7 | Record and edit the video; write-up; screenshots |
+| 8 (Dec 17) | Submit by early afternoon, not 11:45 PM |
 
-## Finale scope (one sentence)
-After 6 cards the student types (or speaks, Chrome only) an explanation to "Sam", a confused classmate who asks up to 3 naive questions, then gets a mastery report quoting their own words. Voice is optional; text always works.
-
-## Cost per session (ESTIMATE: replace with live-test numbers)
-Prices per 1M tokens: Haiku 5.5 $0.10 in / $0.50 out; Sonnet 5.5 $2 in / $10 out.
-
-| Step | Calls | Model | ~Tokens in / out each | ~Cost |
-|---|---|---|---|---|
-| Lesson with drawing | 7 | Sonnet | 600 / 1,500 | $0.11 |
-| Lesson, text only | 7 | Haiku | 600 / 400 | $0.002 |
-| Grade short answer | ~4 | Haiku | 200 / 100 | $0.0003 |
-| Teach-Back chat | ~4 | Haiku | 800 / 80 | $0.0005 |
-| Mastery report | 1 | Sonnet | 2,000 / 800 | $0.012 |
-
-**About $0.12 per session with drawings, about $0.015 text only.** Drawings are most of the cost; if live numbers are high, try Haiku for drawings and compare quality.
-
-## Adaptation rules
-- 2 correct in a row: level +1 (max 5). Wrong: level −1, and the same idea is re-taught a simpler, different way.
-- Accuracy per question type is saved in the browser across sessions. The AI steers by type only once a type has at least 3 answers; before that it rotates evenly.
+## Cost per session (ESTIMATE; replace with live-test numbers)
+Haiku 5.5 $0.10 in / $0.50 out per 1M tokens; Sonnet 5.5 $2 / $10.
+About $0.12 per session with sketches (7 Sonnet cards ~ $0.11), about $0.015 text-only.
