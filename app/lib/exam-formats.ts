@@ -46,3 +46,12 @@ Each question is a stand-alone fact pattern (about 100-250 words) about named pa
 ];
 
 export const CUSTOM_ID = "custom";
+
+// The visible, editable "format profile" that drives generation.
+export type FormatProfile = {
+  stimulus: string;   // what comes before the question (passage type and length, or none)
+  stem: string;       // how the question itself is phrased
+  choices: string;    // number and style of answer options
+  traps: string[];    // how wrong answers are built
+  skills: string[];   // what is tested
+};

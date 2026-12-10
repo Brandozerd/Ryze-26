@@ -1,8 +1,9 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
-import { FORMATS, CUSTOM_ID } from "../../lib/exam-formats";
+import { FORMATS, CUSTOM_ID, type FormatProfile } from "../../lib/exam-formats";
 
-type Q = { stem: string; options: string[] | null; answer: string; explanation: string; skill: string };
+type Q = { stem: string; options: string[] | null; answer: string; explanation: string; skill: string; traps: { option: string; trap: string }[] | null };
+type Pipeline = { checked: number; passed: number; rejected: { stem: string; reason: string }[] };
 type QSet = { passage: string | null; questions: Q[] };
 type Item = Q & { passage: string | null };
 
@@ -26,15 +27,33 @@ export default function Practice() {
   const [error, setError] = useState("");
   const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
   const [cost, setCost] = useState(0);
+  const [profile, setProfile] = useState<FormatProfile | null>(null);
+  const [pipeline, setPipeline] = useState<Pipeline | null>(null);
+  const [reported, setReported] = useState<Record<number, boolean>>({});
+
+  async function loadProfile() {
+    setBusy(true); setError("");
+    try {
+      const r = await fetch("/api/profile", { method: "POST", body: JSON.stringify({ examId, section, examples }) });
+      const data = await r.json();
+      if (!r.ok) throw new Error(data.error ?? "Something went wrong.");
+      setCost((c) => c + (data.usage?.usd ?? 0));
+      setProfile(data.profile);
+    } catch (e) { setError((e as Error).message); }
+    setBusy(false);
+  }
+  const editProfile = (k: keyof FormatProfile, v: string) =>
+    setProfile((p) => p && ({ ...p, [k]: k === "traps" || k === "skills" ? v.split(",").map((x) => x.trim()).filter(Boolean) : v }));
 
   const fmt = FORMATS.find((f) => f.id === examId);
 
   async function generate(n: number, d: number): Promise<Item[]> {
     const r = await fetch("/api/practice", {
       method: "POST",
-      body: JSON.stringify({ examId, section, topic, count: n, difficulty: d, examples }),
+      body: JSON.stringify({ examId, section, topic, count: n, difficulty: d, examples, profile }),
     });
     const data = await r.json();
+    if (data.rejected) setPipeline({ checked: data.checked ?? data.rejected.length, passed: data.passed ?? 0, rejected: data.rejected });
     if (!r.ok) throw new Error(data.error ?? "Something went wrong.");
     setCost((c) => c + (data.usage?.usd ?? 0));
     return (data.sets as QSet[]).flatMap((s) => s.questions.map((q) => ({ ...q, passage: s.passage })));
@@ -87,6 +106,7 @@ export default function Practice() {
     return (
       <div className="card" key={i}>
         {q.passage && !prevPassage && <div className="passage">{q.passage}</div>}
+        <p className="badge" title="A second AI solved this without the answer key and found no other defensible answer">✓ Verified: blind solve + ambiguity check</p>
         <p><b>{i + 1}.</b> {q.stem}</p>
         {q.options ? (
           <div className="opts" role="radiogroup">
@@ -97,6 +117,8 @@ export default function Practice() {
                 <button key={k} role="radio" aria-checked={picked} className={`ghost ${cls}`} disabled={reveal}
                   onClick={() => setAnswers((a) => ({ ...a, [i]: o }))}>
                   <b>{LETTERS[k]}.</b> {o}
+                  {reveal && norm(o) !== norm(q.answer) && q.traps?.find((t) => norm(t.option) === norm(o)) &&
+                    <span className="trap">Trap: {q.traps.find((t) => norm(t.option) === norm(o))!.trap}</span>}
                 </button>
               );
             })}
@@ -108,7 +130,12 @@ export default function Practice() {
         {reveal && (
           <p className={isRight(i) ? "ok" : "bad"}>
             {isRight(i) ? "Correct. " : `Answer: ${q.answer}. `}<span style={{ color: "#333" }}>{q.explanation}</span>
-            <br /><span className="sub">Skill: {q.skill}</span>
+            <br /><span className="sub">Skill: {q.skill}</span>{" "}
+            <button className="ghost small" disabled={reported[i]} onClick={() => {
+              const list = JSON.parse(localStorage.getItem("ff-reports") ?? "[]");
+              localStorage.setItem("ff-reports", JSON.stringify([...list, { stem: q.stem, answer: q.answer, at: Date.now() }]));
+              setReported((r) => ({ ...r, [i]: true }));
+            }}>{reported[i] ? "Reported, thanks" : "Report a problem"}</button>
           </p>
         )}
       </div>
@@ -123,14 +150,14 @@ export default function Practice() {
       {!items.length && (
         <div className="card">
           <label>Exam
-            <select value={examId} onChange={(e) => { setExamId(e.target.value); setSection(""); }}>
+            <select value={examId} onChange={(e) => { setExamId(e.target.value); setSection(""); setProfile(null); }}>
               {FORMATS.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
               <option value={CUSTOM_ID}>Custom: paste example questions</option>
             </select>
           </label>
           {fmt && (
             <label>Section
-              <select value={section || fmt.sections[0]} onChange={(e) => setSection(e.target.value)}>
+              <select value={section || fmt.sections[0]} onChange={(e) => { setSection(e.target.value); setProfile(null); }}>
                 {fmt.sections.map((s) => <option key={s}>{s}</option>)}
               </select>
             </label>
@@ -139,6 +166,23 @@ export default function Practice() {
             <label>Example questions (we copy the format, not the content)
               <textarea rows={6} value={examples} onChange={(e) => setExamples(e.target.value)} />
             </label>
+          )}
+          {!profile ? (
+            <button className="ghost" disabled={busy || (examId === CUSTOM_ID && !examples.trim())} onClick={loadProfile}>
+              {busy ? "Reading the format…" : "1. See the format profile"}
+            </button>
+          ) : (
+            <div className="profile" aria-label="Format profile (editable)">
+              <p className="sub" style={{ margin: "0 0 8px" }}>Format profile: edit anything; new questions follow it.</p>
+              <label>Before the question<input value={profile.stimulus} onChange={(e) => editProfile("stimulus", e.target.value)} /></label>
+              <label>Question style<input value={profile.stem} onChange={(e) => editProfile("stem", e.target.value)} /></label>
+              <label>Answer choices<input value={profile.choices} onChange={(e) => editProfile("choices", e.target.value)} /></label>
+              <label>Wrong-answer traps (comma-separated)<input value={profile.traps.join(", ")} onChange={(e) => editProfile("traps", e.target.value)} /></label>
+              <div className="chips">{profile.traps.map((t) => <span key={t} className="chip">{t}</span>)}</div>
+              <label>Skills (comma-separated)<input value={profile.skills.join(", ")} onChange={(e) => editProfile("skills", e.target.value)} /></label>
+              <div className="chips">{profile.skills.map((t) => <span key={t} className="chip alt">{t}</span>)}</div>
+              <button className="ghost small" onClick={() => setProfile(null)}>Reset profile</button>
+            </div>
           )}
           <label>Topic (optional)<input placeholder="e.g. hearsay, enzyme kinetics, quadratics" value={topic} onChange={(e) => setTopic(e.target.value)} /></label>
           <label>Difficulty: <b>{difficulty}/10</b>
@@ -152,6 +196,13 @@ export default function Practice() {
           <button disabled={busy || (examId === CUSTOM_ID && !examples.trim())} onClick={start}>{busy ? "Writing questions…" : "Start"}</button>
           {error && <p className="bad">{error}</p>}
         </div>
+      )}
+
+      {pipeline && (
+        <details className="card pipeline">
+          <summary>Generated {pipeline.checked} → solved blind → ambiguity check → <b>{pipeline.passed} passed</b>{pipeline.rejected.length ? `, ${pipeline.rejected.length} thrown out` : ""}</summary>
+          {pipeline.rejected.length > 0 && <ul>{pipeline.rejected.map((r, k) => <li key={k}><i>{r.stem}…</i><br />{r.reason}</li>)}</ul>}
+        </details>
       )}
 
       {items.length > 0 && mode === "test" && (
