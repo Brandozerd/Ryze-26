@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
-import { client, REPORT_MODEL, Turn } from "../../../lib/claude";
+import { client, REPORT_MODEL, Turn, usageOf } from "../../../lib/claude";
 
 const Report = z.object({
   score: z.number().describe("Mastery 0-100"),
@@ -17,6 +17,7 @@ export async function POST(req: Request) {
   const transcript = messages
     .map((m) => `${m.role === "user" ? "STUDENT" : "CLASSMATE"}: ${m.content}`)
     .join("\n");
+  const t0 = Date.now();
   const res = await client.messages.parse({
     model: REPORT_MODEL,
     max_tokens: 16000,
@@ -29,5 +30,5 @@ export async function POST(req: Request) {
     }],
   });
   if (!res.parsed_output) return Response.json({ error: "Could not grade" }, { status: 500 });
-  return Response.json(res.parsed_output);
+  return Response.json({ ...res.parsed_output, usage: usageOf(REPORT_MODEL, res.usage, Date.now() - t0) });
 }

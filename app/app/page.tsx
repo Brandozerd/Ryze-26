@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 type Q = { type: "mcq" | "short" | "apply"; prompt: string; options: string[] | null; answer: string; hint: string };
 type Lesson = { title: string; explanation: string; svg: string | null; question: Q };
@@ -21,6 +21,11 @@ export default function Learn() {
   const [showHint, setShowHint] = useState(false);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
+  const [spend, setSpend] = useState({ usd: 0, calls: 0, ms: 0 });
+  // Accuracy per question type persists across sessions so steering has real data.
+  useEffect(() => { const s = localStorage.getItem("tb-stats"); if (s) setStats(JSON.parse(s)); }, []);
+  useEffect(() => { if (Object.keys(stats).length) localStorage.setItem("tb-stats", JSON.stringify(stats)); }, [stats]);
+  const track = (u?: { usd: number; ms: number }) => u && setSpend((p) => ({ usd: p.usd + u.usd, calls: p.calls + 1, ms: p.ms + u.ms }));
 
   async function load(diff: number, struggled?: string) {
     setBusy(true); setLesson(null); setResult(null); setAnswer(""); setShowHint(false);
@@ -28,7 +33,7 @@ export default function Learn() {
       method: "POST",
       body: JSON.stringify({ topic, difficulty: diff, drawings, covered, stats, struggled }),
     });
-    setLesson(await r.json()); setBusy(false);
+    const l = await r.json(); track(l.usage); setLesson(l); setBusy(false);
   }
 
   async function check(choice?: string) {
@@ -42,7 +47,7 @@ export default function Learn() {
       setAnswer(given);
     } else {
       const r = await fetch("/api/grade", { method: "POST", body: JSON.stringify({ prompt: lesson.question.prompt, answer: lesson.question.answer, response: given }) });
-      res = await r.json();
+      res = await r.json(); track((res as any).usage);
     }
     const t = lesson.question.type;
     setStats((s) => ({ ...s, [t]: { right: (s[t]?.right ?? 0) + (res.correct ? 1 : 0), total: (s[t]?.total ?? 0) + 1 } }));
@@ -117,6 +122,9 @@ export default function Learn() {
           <button onClick={next}>{result.correct ? "Next idea →" : "Explain it another way →"}</button>
         </>}
       </div>}
+      <p className="sub" style={{ marginTop: 16, fontSize: 12 }}>
+        {spend.calls} AI calls · ${spend.usd.toFixed(4)} · avg {spend.calls ? Math.round(spend.ms / spend.calls) : 0} ms
+      </p>
     </main>
   );
 }

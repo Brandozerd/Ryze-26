@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
-import { client, CHAT_MODEL } from "../../../lib/claude";
+import { client, CHAT_MODEL, usageOf } from "../../../lib/claude";
 
 const Grade = z.object({
   correct: z.boolean(),
@@ -9,6 +9,7 @@ const Grade = z.object({
 
 export async function POST(req: Request) {
   const { prompt, answer, response } = await req.json();
+  const t0 = Date.now();
   const res = await client.messages.parse({
     model: CHAT_MODEL,
     max_tokens: 2048,
@@ -18,5 +19,6 @@ export async function POST(req: Request) {
       content: `Question: ${prompt}\nModel answer: ${answer}\nStudent answer: ${response}\nIs the student essentially correct? Be fair about wording.`,
     }],
   });
-  return Response.json(res.parsed_output ?? { correct: false, feedback: "Couldn't grade that, try again." });
+  const g = res.parsed_output ?? { correct: false, feedback: "Couldn't grade that, try again." };
+  return Response.json({ ...g, usage: usageOf(CHAT_MODEL, res.usage, Date.now() - t0) });
 }

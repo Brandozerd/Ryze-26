@@ -1,9 +1,10 @@
-import { client, CHAT_MODEL, systemPrompt, Turn } from "../../../lib/claude";
+import { client, CHAT_MODEL, systemPrompt, Turn, usageOf } from "../../../lib/claude";
 
 export async function POST(req: Request) {
   const { topic, notes, messages } = (await req.json()) as {
     topic: string; notes: string; messages: Turn[];
   };
+  const t0 = Date.now();
   const res = await client.messages.create({
     model: CHAT_MODEL,
     max_tokens: 1024,
@@ -13,5 +14,5 @@ export async function POST(req: Request) {
     messages,
   });
   const text = res.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("");
-  return Response.json({ reply: text || "Hmm, can you say that another way?" });
+  return Response.json({ reply: text || "Hmm, can you say that another way?", usage: usageOf(CHAT_MODEL, res.usage, Date.now() - t0) });
 }

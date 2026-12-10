@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
-import { client, CHAT_MODEL, REPORT_MODEL } from "../../../lib/claude";
+import { client, CHAT_MODEL, REPORT_MODEL, usageOf, safeSvg } from "../../../lib/claude";
 
 const Lesson = z.object({
   title: z.string(),
@@ -19,9 +19,11 @@ export type LessonT = z.infer<typeof Lesson>;
 
 export async function POST(req: Request) {
   const { topic, difficulty, drawings, covered, stats, struggled } = await req.json();
+  const t0 = Date.now();
+  const model = drawings ? REPORT_MODEL : CHAT_MODEL;
   const res = await client.messages.parse({
     // Drawings need a stronger model; text-only lessons stay on cheap Haiku.
-    model: drawings ? REPORT_MODEL : CHAT_MODEL,
+    model,
     max_tokens: 16000,
     output_config: { effort: "low", format: zodOutputFormat(Lesson) },
     system: `You are a micro-learning tutor. Each lesson teaches ONE small idea in under 70 words, then asks ONE check question.
@@ -33,9 +35,18 @@ ${drawings ? `Always include an SVG drawing: viewBox="0 0 400 260", white backgr
 Difficulty: ${difficulty}/5
 Already covered: ${covered.join("; ") || "nothing yet"}
 ${struggled ? `The learner just got this wrong: "${struggled}". Re-teach it a simpler, different way before moving on.` : "Teach the next idea in a logical order."}
-Learner accuracy by question type: ${JSON.stringify(stats)}. Prefer the type they're improving at, but sometimes pick their weakest type to stretch them.`,
+${steering(stats)}`,
     }],
   });
   if (!res.parsed_output) return Response.json({ error: "No lesson" }, { status: 500 });
-  return Response.json(res.parsed_output);
+  const lesson = res.parsed_output;
+  return Response.json({ ...lesson, svg: safeSvg(lesson.svg), usage: usageOf(model, res.usage, Date.now() - t0) });
+}
+
+const MIN_ANSWERS = 3; // don't steer on noise
+function steering(stats: Record<string, { right: number; total: number }>) {
+  const known = Object.entries(stats).filter(([, v]) => v.total >= MIN_ANSWERS);
+  if (known.length === 0) return "Not enough data on this learner yet: rotate evenly through mcq, short and apply.";
+  const rates = known.map(([k, v]) => `${k}: ${Math.round((100 * v.right) / v.total)}% of ${v.total}`).join(", ");
+  return `Learner accuracy by question type (all sessions): ${rates}. Mostly use types they do well on to keep confidence; about 1 in 3 questions use their weakest type to stretch them. Types with fewer than ${MIN_ANSWERS} answers: try them too.`;
 }
