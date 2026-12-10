@@ -19,3 +19,9 @@ button.ghost { background: #e7e5df; color: #1d1d1f; } button:disabled { opacity:
 .opts { display: grid; gap: 8px; margin-bottom: 12px; } .opts button { text-align: left; }
 button.right { background: #d3f9d8; } button.wrong { background: #ffe3e3; }
 hr { border: 0; border-top: 1px solid #eee; margin: 16px 0; }
+label { display: block; margin-bottom: 12px; font-weight: 500; }
+select, input[type="number"] { width: 100%; padding: 10px; border: 1px solid #ccc; border-radius: 10px; font: inherit; margin-top: 4px; background: #fff; }
+input[type="range"] { width: 100%; }
+.passage { background: #faf9f6; border-left: 3px solid #3b5bdb; padding: 12px 14px; margin-bottom: 12px; line-height: 1.55; white-space: pre-wrap; }
+button.picked { background: #dbe4ff; }
+.row { margin-bottom: 12px; }
