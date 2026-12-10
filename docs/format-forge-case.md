@@ -40,3 +40,8 @@ No accounts; progress saved in the browser. Pasted examples are sent to Anthropi
 
 ## Plan
 Day 1 core built (done). Day 2 live AI test + pass-rate measurement + extraction fallback. Day 3-4 offline demo set, data notice, polish. Day 5 accessibility + five classmates prepping for real tests try it. Day 6 freeze. Day 7 video. Day 8 submit early.
+
+## Roadmap after the live test (in order, cut from the bottom)
+1. **Same skill, lighter reading (Accessible Education):** one tap rewrites any question in simpler language for ESL or dyslexic students without changing the skill tested; the ambiguity check confirms the correct answer did not change. Entered also for the Best Accessible Education track prize.
+2. Twin questions: paste a missed question, get 5 new ones with the same skill and trap.
+3. **Share a checked set (reviewed before publishing):** a student turns their own notes or study guide into a practice set and shares it by link with classmates (no accounts, no public feed). Before a link is created, the set must pass review: every question goes through the existing blind-solve and ambiguity check, and an AI screen flags likely copied official test content, personal information (names, grades) and answer keys to real graded assignments; the author sees the report ("2 fixed, 1 removed: looked like a copied SAT item") and approves. Classmates can tap "this helped" or "report"; reported sets are hidden until the author fixes them.
