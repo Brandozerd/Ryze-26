@@ -1,99 +1,122 @@
 "use client";
-import { useRef, useState } from "react";
+import { useState } from "react";
 
-type Turn = { role: "user" | "assistant"; content: string };
-type Report = {
-  score: number;
-  covered: { concept: string; quote: string }[];
-  missed: string[];
-  misconceptions: { said: string; correct: string }[];
-  nextSteps: string[];
-};
+type Q = { type: "mcq" | "short" | "apply"; prompt: string; options: string[] | null; answer: string; hint: string };
+type Lesson = { title: string; explanation: string; svg: string | null; question: Q };
+type Stats = Record<string, { right: number; total: number }>;
 
-export default function Home() {
+const GOAL = 6; // micro-lessons per session
+
+export default function Learn() {
   const [topic, setTopic] = useState("");
-  const [notes, setNotes] = useState("");
+  const [drawings, setDrawings] = useState(true);
   const [started, setStarted] = useState(false);
-  const [messages, setMessages] = useState<Turn[]>([]);
-  const [draft, setDraft] = useState("");
+  const [difficulty, setDifficulty] = useState(1);
+  const [streak, setStreak] = useState(0);
+  const [stats, setStats] = useState<Stats>({});
+  const [covered, setCovered] = useState<string[]>([]);
+  const [lesson, setLesson] = useState<Lesson | null>(null);
+  const [answer, setAnswer] = useState("");
+  const [result, setResult] = useState<{ correct: boolean; feedback: string } | null>(null);
+  const [showHint, setShowHint] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [listening, setListening] = useState(false);
-  const [report, setReport] = useState<Report | null>(null);
-  const rec = useRef<any>(null);
+  const [done, setDone] = useState(false);
 
-  async function send() {
-    if (!draft.trim()) return;
-    const next = [...messages, { role: "user" as const, content: draft.trim() }];
-    setMessages(next); setDraft(""); setBusy(true);
-    const r = await fetch("/api/chat", { method: "POST", body: JSON.stringify({ topic, notes, messages: next }) });
-    const { reply } = await r.json();
-    setMessages([...next, { role: "assistant", content: reply }]); setBusy(false);
+  async function load(diff: number, struggled?: string) {
+    setBusy(true); setLesson(null); setResult(null); setAnswer(""); setShowHint(false);
+    const r = await fetch("/api/lesson", {
+      method: "POST",
+      body: JSON.stringify({ topic, difficulty: diff, drawings, covered, stats, struggled }),
+    });
+    setLesson(await r.json()); setBusy(false);
   }
 
-  async function finish() {
+  async function check(choice?: string) {
+    if (!lesson) return;
+    const given = choice ?? answer;
     setBusy(true);
-    const r = await fetch("/api/report", { method: "POST", body: JSON.stringify({ topic, notes, messages }) });
-    setReport(await r.json()); setBusy(false);
+    let res: { correct: boolean; feedback: string };
+    if (lesson.question.type === "mcq") {
+      const ok = given === lesson.question.answer;
+      res = { correct: ok, feedback: ok ? "Nice — exactly right." : `Not quite. The answer is “${lesson.question.answer}”.` };
+      setAnswer(given);
+    } else {
+      const r = await fetch("/api/grade", { method: "POST", body: JSON.stringify({ prompt: lesson.question.prompt, answer: lesson.question.answer, response: given }) });
+      res = await r.json();
+    }
+    const t = lesson.question.type;
+    setStats((s) => ({ ...s, [t]: { right: (s[t]?.right ?? 0) + (res.correct ? 1 : 0), total: (s[t]?.total ?? 0) + 1 } }));
+    setResult(res); setBusy(false);
   }
 
-  function toggleMic() {
-    const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-    if (!SR) return alert("Voice not supported in this browser — type instead.");
-    if (listening) { rec.current?.stop(); return; }
-    const r = new SR(); r.continuous = true; r.interimResults = false; r.lang = "en-US";
-    r.onresult = (e: any) => {
-      let t = ""; for (let i = e.resultIndex; i < e.results.length; i++) t += e.results[i][0].transcript;
-      setDraft((d) => (d ? d + " " : "") + t.trim());
-    };
-    r.onend = () => setListening(false);
-    rec.current = r; r.start(); setListening(true);
+  function next() {
+    if (!lesson || !result) return;
+    let diff = difficulty, st = streak, struggled: string | undefined;
+    if (result.correct) {
+      setCovered((c) => [...c, lesson.title]);
+      st += 1;
+      if (st >= 2 && diff < 5) { diff += 1; st = 0; } // two in a row → harder
+    } else {
+      st = 0; diff = Math.max(1, diff - 1); struggled = lesson.title; // wrong → easier, re-teach
+    }
+    setDifficulty(diff); setStreak(st);
+    if (result.correct && covered.length + 1 >= GOAL) { setDone(true); return; }
+    load(diff, struggled);
   }
 
   if (!started) return (
     <main>
       <h1>Teach-Back</h1>
-      <p className="sub">You don't know it until you can teach it.</p>
-      <input placeholder="What will you teach? e.g. Photosynthesis" value={topic} onChange={(e) => setTopic(e.target.value)} />
-      <textarea rows={6} placeholder="(Optional) paste your class notes so gaps are checked against them" value={notes} onChange={(e) => setNotes(e.target.value)} />
-      <button disabled={!topic.trim()} onClick={() => { setStarted(true); setMessages([{ role: "assistant", content: `Hey! I totally missed the class on ${topic}. Can you explain it to me?` }]); }}>Start teaching</button>
+      <p className="sub">Bite-sized lessons that adapt to you. Then prove it by teaching it back.</p>
+      <input placeholder="What do you want to learn? e.g. Photosynthesis" value={topic} onChange={(e) => setTopic(e.target.value)} />
+      <label style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 16 }}>
+        <input type="checkbox" style={{ width: "auto", margin: 0 }} checked={drawings} onChange={(e) => setDrawings(e.target.checked)} />
+        Teach me with drawings
+      </label>
+      <button disabled={!topic.trim()} onClick={() => { setStarted(true); load(1); }}>Start learning</button>
+    </main>
+  );
+
+  if (done) return (
+    <main>
+      <div className="card">
+        <h2>🎉 You learned {covered.length} ideas about {topic}</h2>
+        <ul>{covered.map((c, i) => <li key={i}>{c}</li>)}</ul>
+        <p>Reached level <b>{difficulty}/5</b>. Now lock it in — explain it to a confused classmate.</p>
+        <button onClick={() => (location.href = `/teach?topic=${encodeURIComponent(topic)}`)}>Teach it back →</button>
+      </div>
     </main>
   );
 
   return (
     <main>
-      <h1>Teaching: {topic}</h1>
-      <p className="sub">Sam is your confused classmate. Explain until Sam gets it.</p>
-      <div className="chat">
-        {messages.map((m, i) => <div key={i} className={`msg ${m.role}`}>{m.content}</div>)}
-        {busy && !report && <div className="msg assistant">…</div>}
-      </div>
-      {!report && <>
-        <div className="row">
-          <textarea rows={3} placeholder="Explain it… (or tap the mic)" value={draft} onChange={(e) => setDraft(e.target.value)}
-            onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }} />
-        </div>
-        <div className="row" style={{ marginTop: 8 }}>
-          <button className="ghost" onClick={toggleMic}>{listening ? "■ Stop" : "🎤 Speak"}</button>
-          <button disabled={busy || !draft.trim()} onClick={send}>Send</button>
-          <button className="ghost" disabled={busy || messages.length < 3} onClick={finish}>I'm done — grade me</button>
-        </div>
-      </>}
-      {report && "score" in report && (
-        <div className="card">
-          <div className="score">{report.score}<span style={{ fontSize: 20 }}>/100</span></div>
-          <h3 className="ok">Covered</h3>
-          <ul>{report.covered.map((c, i) => <li key={i}><b>{c.concept}</b> — “{c.quote}”</li>)}</ul>
-          <h3 className="bad">Missed</h3>
-          <ul>{report.missed.map((m, i) => <li key={i}>{m}</li>)}</ul>
-          {report.misconceptions.length > 0 && <>
-            <h3 className="bad">Misconceptions</h3>
-            <ul>{report.misconceptions.map((m, i) => <li key={i}>You said “{m.said}” → actually {m.correct}</li>)}</ul>
-          </>}
-          <h3>Next steps</h3>
-          <ol>{report.nextSteps.map((s, i) => <li key={i}>{s}</li>)}</ol>
-          <button onClick={() => location.reload()}>Teach something else</button>
-        </div>
-      )}
+      <div className="progress"><div style={{ width: `${(covered.length / GOAL) * 100}%` }} /></div>
+      <p className="sub">{topic} · Level {difficulty}/5 · {covered.length}/{GOAL} learned</p>
+      {busy && !lesson && <div className="card">Preparing your next idea…</div>}
+      {lesson && <div className="card">
+        <h2 style={{ marginTop: 0 }}>{lesson.title}</h2>
+        {lesson.svg && <img className="drawing" alt={lesson.title} src={`data:image/svg+xml;utf8,${encodeURIComponent(lesson.svg)}`} />}
+        <p style={{ fontSize: 18, lineHeight: 1.5 }}>{lesson.explanation}</p>
+        <hr />
+        <p><b>{lesson.question.prompt}</b></p>
+        {lesson.question.type === "mcq" && lesson.question.options ? (
+          <div className="opts">{lesson.question.options.map((o) => (
+            <button key={o} className={`ghost ${result && o === lesson.question.answer ? "right" : ""} ${result && o === answer && !result.correct ? "wrong" : ""}`}
+              disabled={!!result || busy} onClick={() => check(o)}>{o}</button>
+          ))}</div>
+        ) : (
+          <textarea rows={3} placeholder="Your answer…" value={answer} disabled={!!result} onChange={(e) => setAnswer(e.target.value)} />
+        )}
+        {!result && <div className="row">
+          {lesson.question.type !== "mcq" && <button disabled={busy || !answer.trim()} onClick={() => check()}>Check</button>}
+          <button className="ghost" onClick={() => setShowHint(true)}>Hint</button>
+        </div>}
+        {showHint && !result && <p className="sub">💡 {lesson.question.hint}</p>}
+        {result && <>
+          <p className={result.correct ? "ok" : "bad"}><b>{result.correct ? "✓ " : "✗ "}</b>{result.feedback}</p>
+          <button onClick={next}>{result.correct ? "Next idea →" : "Explain it another way →"}</button>
+        </>}
+      </div>}
     </main>
   );
 }

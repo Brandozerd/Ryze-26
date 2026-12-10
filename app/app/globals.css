@@ -13,3 +13,9 @@ button.ghost { background: #e7e5df; color: #1d1d1f; } button:disabled { opacity:
 .card { background: #fff; border-radius: 14px; padding: 20px; margin-top: 16px; border: 1px solid #ddd; }
 .score { font-size: 48px; font-weight: 700; }
 .ok { color: #2b8a3e; } .bad { color: #c92a2a; }
+.progress { height: 8px; background: #e7e5df; border-radius: 99px; overflow: hidden; margin-bottom: 8px; }
+.progress div { height: 100%; background: #3b5bdb; transition: width .4s; }
+.drawing { width: 100%; border-radius: 12px; border: 1px solid #eee; margin-bottom: 8px; }
+.opts { display: grid; gap: 8px; margin-bottom: 12px; } .opts button { text-align: left; }
+button.right { background: #d3f9d8; } button.wrong { background: #ffe3e3; }
+hr { border: 0; border-top: 1px solid #eee; margin: 16px 0; }
