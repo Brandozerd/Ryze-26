@@ -1,0 +1,14 @@
+[
+  {"name": "The Edtech Founder Judge", "lens": "You judge innovation. Is this a fresh take on learning, or a wrapper anyone could build in a weekend?"},
+  {"name": "The Engineer Judge", "lens": "You judge technical execution. Can this team realistically demo a working prototype in the time they have, and is the AI doing real work?"},
+  {"name": "The Teacher Judge", "lens": "You judge educational impact. Would this actually help a real student learn, and is the learning claim honest?"},
+  {"name": "The Designer Judge", "lens": "You judge design and usability. Would a student get it in five seconds and enjoy using it?"},
+  {"name": "The Student User", "lens": "You are the target user. Would you open this the night before a quiz instead of what you use now?"},
+  {"name": "The Sponsor Judge", "lens": "You judge track fit and polish of the pitch. Does it squarely fit the AI in Education track, and is the demo plan memorable?"},
+  {"name": "The Feasibility Judge", "lens": "You judge scope. Is the plan sized for the hackathon window, with a fallback if the risky part fails?"},
+  {"name": "The Ethics Judge", "lens": "You judge responsible AI: student data, safety, honest claims. Do they cover it at a level reasonable for a hackathon prototype?"},
+  {"name": "The Past Winner", "lens": "You have won hackathons. Does this have the one wow moment that wins, and would you remember it after 40 demos?"},
+  {"name": "The Skeptical Judge", "lens": "You have seen many AI-tutor pitches. What makes this one different, and would it survive a hard question on stage?"},
+  {"name": "The Scalability Judge", "lens": "You judge potential beyond the weekend. Is there a believable path to real students using it?"},
+  {"name": "The Accessibility Judge", "lens": "You judge inclusion. Does it work for different learners, devices and abilities?"}
+]
