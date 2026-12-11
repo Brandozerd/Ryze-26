@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { usePill } from "../lib/use-pill";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { DAILY_GOAL_MIN, readStats, type StudyStats } from "@/lib/study-stats";
 
 const THEMES = [
@@ -36,28 +37,11 @@ function readTheme(): ThemeId {
 
 export function ThemeSwitch() {
   const theme = useSyncExternalStore(subscribeTheme, readTheme, () => "espresso" as ThemeId);
-  const chips = useRef<Record<string, HTMLButtonElement | null>>({});
-  const [pill, setPill] = useState({ x: 0, y: 0, w: 0, h: 0 });
+  const { refs: chips, pill } = usePill(theme);
 
   useEffect(() => {
     syncThemeColor(readTheme());
   }, []);
-
-  useEffect(() => {
-    const el = chips.current[theme];
-    if (!el) return;
-    setPill({ x: el.offsetLeft, y: el.offsetTop, w: el.offsetWidth, h: el.offsetHeight });
-  }, [theme]);
-
-  useEffect(() => {
-    const measure = () => {
-      const el = chips.current[theme];
-      if (!el) return;
-      setPill({ x: el.offsetLeft, y: el.offsetTop, w: el.offsetWidth, h: el.offsetHeight });
-    };
-    window.addEventListener("resize", measure);
-    return () => window.removeEventListener("resize", measure);
-  }, [theme]);
 
   function choose(next: ThemeId) {
     document.documentElement.setAttribute("data-theme", next);

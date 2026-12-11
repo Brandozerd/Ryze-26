@@ -239,6 +239,7 @@ export async function POST(request: Request) {
     let ambiguousParsed = false;
     const blindChoices = new Map<string, number>();
     const secondAnswers = new Map<string, number>();
+    const reviewed = new Set<string>();
 
     const blindInput = JSON.stringify({
       questions: questions.map((question) => ({
@@ -301,6 +302,7 @@ export async function POST(request: Request) {
             item.secondDefensible === null || item.secondDefensible === undefined
               ? null
               : Number(item.secondDefensible);
+          if (id) reviewed.add(id);
           if (id && second !== null && Number.isInteger(second)) secondAnswers.set(id, second);
         }
         ambiguousParsed = true;
@@ -314,23 +316,28 @@ export async function POST(request: Request) {
 
     let wrongKey = 0;
     let ambiguous = 0;
+    let skipped = 0;
     if (blindParsed) {
       questions = generated.filter((question) => {
         const blindChoice = blindChoices.get(question.id);
         const second = secondAnswers.get(question.id);
-        const badKey = blindChoice !== undefined && blindChoice !== question.answerIndex;
+        // A question the checker never reached is unchecked, so it is thrown out, not shown as checked.
+        const unsolved = blindChoice === undefined;
+        const unreviewed = ambiguousParsed && !reviewed.has(question.id);
+        const badKey = !unsolved && blindChoice !== question.answerIndex;
         const badAmbiguity =
           ambiguousParsed &&
           second !== undefined &&
           second !== null &&
           second !== question.answerIndex;
+        if (unsolved || unreviewed) skipped += 1;
         if (badKey) wrongKey += 1;
         if (badAmbiguity) ambiguous += 1;
-        return !badKey && !badAmbiguity;
+        return !unsolved && !unreviewed && !badKey && !badAmbiguity;
       });
-      if (blindChoices.size < generated.length) {
+      if (skipped) {
         notices.push(
-          "The blind solver skipped at least one question, so only the questions it solved were checked.",
+          `The checker skipped ${skipped} question${skipped === 1 ? "" : "s"}, so ${skipped === 1 ? "it was" : "they were"} thrown out.`,
         );
       }
     }
