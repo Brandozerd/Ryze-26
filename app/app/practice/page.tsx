@@ -1,240 +1,1429 @@
 "use client";
-import { useEffect, useMemo, useState } from "react";
-import { FORMATS, CUSTOM_ID, type FormatProfile } from "../../lib/exam-formats";
 
-type Q = { stem: string; options: string[] | null; answer: string; explanation: string; skill: string; traps: { option: string; trap: string }[] | null };
-type Pipeline = { checked: number; passed: number; rejected: { stem: string; reason: string }[] };
-type QSet = { passage: string | null; questions: Q[] };
-type Item = Q & { passage: string | null };
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { DAILY_GOAL_MIN, addBeans, addFocusMinutes } from "@/lib/study-stats";
+import { PRESETS, type FormatProfile } from "@/lib/exam-formats";
+import { formatClock } from "@/lib/format";
+import type { PracticeResponse } from "@/lib/types";
+import ProfileEditor from "./ProfileEditor";
+import { STUDY_METHODS, StudyTimer } from "./study-timer";
+import { Btn, Panel, QuestionCard, QualityLine, ScoreView } from "./ui";
+import { Dock, TopBar, useStudyStats } from "../chrome";
+import { ICON_LABELS, StudyIcon, iconForName } from "../study-icons";
+import { Typewriter } from "../typewriter";
 
-const LETTERS = "ABCDEFGH";
-const norm = (s: string) => s.trim().toLowerCase().replace(/\s+/g, " ");
+type Phase = "setup" | "loading" | "test" | "drill" | "study" | "results";
+type Mode = "test" | "drill";
 
-export default function Practice() {
-  const [examId, setExamId] = useState("sat");
-  const [section, setSection] = useState("");
-  const [topic, setTopic] = useState("");
-  const [examples, setExamples] = useState("");
-  const [count, setCount] = useState(10);
-  const [difficulty, setDifficulty] = useState(5);
-  const [mode, setMode] = useState<"drill" | "test">("test");
-  const [items, setItems] = useState<Item[]>([]);
-  const [answers, setAnswers] = useState<Record<number, string>>({});
-  const [submitted, setSubmitted] = useState(false);
-  const [idx, setIdx] = useState(0);
-  const [streak, setStreak] = useState(0);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
-  const [cost, setCost] = useState(0);
-  const [profile, setProfile] = useState<FormatProfile | null>(null);
-  const [pipeline, setPipeline] = useState<Pipeline | null>(null);
-  const [reported, setReported] = useState<Record<number, boolean>>({});
+async function postJson<T>(url: string, body: unknown): Promise<T> {
+  const response = await fetch(url, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const data = (await response.json().catch(() => ({}))) as T & { error?: string };
+  if (!response.ok) throw new Error(data.error ?? `The request failed (${response.status}).`);
+  return data;
+}
 
-  async function loadProfile() {
-    setBusy(true); setError("");
-    try {
-      const r = await fetch("/api/profile", { method: "POST", body: JSON.stringify({ examId, section, examples }) });
-      const data = await r.json();
-      if (!r.ok) throw new Error(data.error ?? "Something went wrong.");
-      setCost((c) => c + (data.usage?.usd ?? 0));
-      setProfile(data.profile);
-    } catch (e) { setError((e as Error).message); }
-    setBusy(false);
-  }
-  const editProfile = (k: keyof FormatProfile, v: string) =>
-    setProfile((p) => p && ({ ...p, [k]: k === "traps" || k === "skills" ? v.split(",").map((x) => x.trim()).filter(Boolean) : v }));
+type TabId = "test" | "results" | "profile";
 
-  const fmt = FORMATS.find((f) => f.id === examId);
+const TAB_ITEMS: { id: TabId; label: string }[] = [
+  { id: "test", label: "Test" },
+  { id: "results", label: "Results" },
+  { id: "profile", label: "Edit" },
+];
 
-  async function generate(n: number, d: number): Promise<Item[]> {
-    const r = await fetch("/api/practice", {
-      method: "POST",
-      body: JSON.stringify({ examId, section, topic, count: n, difficulty: d, examples, profile }),
-    });
-    const data = await r.json();
-    if (data.rejected) setPipeline({ checked: data.checked ?? data.rejected.length, passed: data.passed ?? 0, rejected: data.rejected });
-    if (!r.ok) throw new Error(data.error ?? "Something went wrong.");
-    setCost((c) => c + (data.usage?.usd ?? 0));
-    return (data.sets as QSet[]).flatMap((s) => s.questions.map((q) => ({ ...q, passage: s.passage })));
-  }
+function TabBar({ tab, onTab }: { tab: TabId; onTab: (next: TabId) => void }) {
+  const refs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const [pill, setPill] = useState({ x: 0, y: 0, w: 0, h: 0 });
 
-  async function start() {
-    setBusy(true); setError(""); setAnswers({}); setSubmitted(false); setIdx(0); setStreak(0);
-    try {
-      const got = await generate(mode === "drill" ? 3 : count, difficulty);
-      setItems(got);
-      setSecondsLeft(mode === "test" ? got.length * (fmt?.secondsPerQuestion ?? 75) : null);
-    } catch (e) { setError((e as Error).message); setItems([]); }
-    setBusy(false);
-  }
-
-  // Practice-test timer: auto-submits at zero.
   useEffect(() => {
-    if (secondsLeft === null || submitted) return;
-    if (secondsLeft <= 0) { setSubmitted(true); return; }
-    const t = setTimeout(() => setSecondsLeft((s) => (s ?? 0) - 1), 1000);
-    return () => clearTimeout(t);
-  }, [secondsLeft, submitted]);
+    const el = refs.current[tab];
+    if (!el) return;
+    setPill({ x: el.offsetLeft, y: el.offsetTop, w: el.offsetWidth, h: el.offsetHeight });
+  }, [tab]);
 
-  const isRight = (i: number) => answers[i] !== undefined && norm(answers[i]) === norm(items[i].answer);
-
-  // Drill: 2 right in a row → harder, a miss → easier; fetch more questions as needed.
-  async function drillNext() {
-    let d = difficulty, s = streak;
-    if (isRight(idx)) { s += 1; if (s >= 2 && d < 10) { d += 1; s = 0; } } else { s = 0; d = Math.max(1, d - 1); }
-    setDifficulty(d); setStreak(s);
-    if (idx + 1 < items.length && d === difficulty) { setIdx(idx + 1); return; }
-    setBusy(true);
-    try { const more = await generate(3, d); setItems((it) => [...it, ...more]); setIdx(idx + 1); }
-    catch (e) { setError((e as Error).message); }
-    setBusy(false);
-  }
-
-  const report = useMemo(() => {
-    if (!submitted) return null;
-    const by: Record<string, { right: number; total: number }> = {};
-    items.forEach((q, i) => {
-      by[q.skill] ??= { right: 0, total: 0 };
-      by[q.skill].total++; if (isRight(i)) by[q.skill].right++;
-    });
-    return { score: items.filter((_, i) => isRight(i)).length, by };
-  }, [submitted, items, answers]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  function renderQ(q: Item, i: number, reveal: boolean) {
-    const prevPassage = i > 0 && items[i - 1].passage === q.passage;
-    return (
-      <div className="card" key={i}>
-        {q.passage && !prevPassage && <div className="passage">{q.passage}</div>}
-        <p className="badge" title="A second AI solved this without the answer key and found no other defensible answer">✓ Verified: blind solve + ambiguity check</p>
-        <p><b>{i + 1}.</b> {q.stem}</p>
-        {q.options ? (
-          <div className="opts" role="radiogroup">
-            {q.options.map((o, k) => {
-              const picked = answers[i] === o;
-              const cls = reveal ? (norm(o) === norm(q.answer) ? "right" : picked ? "wrong" : "") : picked ? "picked" : "";
-              return (
-                <button key={k} role="radio" aria-checked={picked} className={`ghost ${cls}`} disabled={reveal}
-                  onClick={() => setAnswers((a) => ({ ...a, [i]: o }))}>
-                  <b>{LETTERS[k]}.</b> {o}
-                  {reveal && norm(o) !== norm(q.answer) && q.traps?.find((t) => norm(t.option) === norm(o)) &&
-                    <span className="trap">Trap: {q.traps.find((t) => norm(t.option) === norm(o))!.trap}</span>}
-                </button>
-              );
-            })}
-          </div>
-        ) : (
-          <input aria-label={`Answer to question ${i + 1}`} placeholder="Your answer" value={answers[i] ?? ""} disabled={reveal}
-            onChange={(e) => setAnswers((a) => ({ ...a, [i]: e.target.value }))} />
-        )}
-        {reveal && (
-          <p className={isRight(i) ? "ok" : "bad"}>
-            {isRight(i) ? "Correct. " : `Answer: ${q.answer}. `}<span style={{ color: "#333" }}>{q.explanation}</span>
-            <br /><span className="sub">Skill: {q.skill}</span>{" "}
-            <button className="ghost small" disabled={reported[i]} onClick={() => {
-              const list = JSON.parse(localStorage.getItem("ff-reports") ?? "[]");
-              localStorage.setItem("ff-reports", JSON.stringify([...list, { stem: q.stem, answer: q.answer, at: Date.now() }]));
-              setReported((r) => ({ ...r, [i]: true }));
-            }}>{reported[i] ? "Reported, thanks" : "Report a problem"}</button>
-          </p>
-        )}
-      </div>
-    );
-  }
+  useEffect(() => {
+    const measure = () => {
+      const el = refs.current[tab];
+      if (!el) return;
+      setPill({ x: el.offsetLeft, y: el.offsetTop, w: el.offsetWidth, h: el.offsetHeight });
+    };
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  }, [tab]);
 
   return (
-    <main>
-      <h1>Practice</h1>
-      <p className="sub">Original practice questions in the style of real exams, at the difficulty you choose. Not affiliated with any test maker; check the official guides for exact formats.</p>
+    <div className="tabs" role="tablist" aria-label="Study sections">
+      <span
+        className="tab-pill"
+        aria-hidden="true"
+        style={{
+          width: pill.w,
+          height: pill.h,
+          transform: `translate(${pill.x}px, ${pill.y}px)`,
+        }}
+      />
+      {TAB_ITEMS.map((item) => (
+        <button
+          key={item.id}
+          ref={(el) => {
+            refs.current[item.id] = el;
+          }}
+          type="button"
+          role="tab"
+          aria-selected={tab === item.id}
+          onClick={() => onTab(item.id)}
+          className="tab"
+        >
+          {item.label}
+        </button>
+      ))}
+    </div>
+  );
+}
 
-      {!items.length && (
-        <div className="card">
-          <label>Exam
-            <select value={examId} onChange={(e) => { setExamId(e.target.value); setSection(""); setProfile(null); }}>
-              {FORMATS.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
-              <option value={CUSTOM_ID}>Custom: paste example questions</option>
-            </select>
-          </label>
-          {fmt && (
-            <label>Section
-              <select value={section || fmt.sections[0]} onChange={(e) => { setSection(e.target.value); setProfile(null); }}>
-                {fmt.sections.map((s) => <option key={s}>{s}</option>)}
-              </select>
-            </label>
-          )}
-          {examId === CUSTOM_ID && (
-            <label>Example questions (we copy the format, not the content)
-              <textarea rows={6} value={examples} onChange={(e) => setExamples(e.target.value)} />
-            </label>
-          )}
-          {!profile ? (
-            <button className="ghost" disabled={busy || (examId === CUSTOM_ID && !examples.trim())} onClick={loadProfile}>
-              {busy ? "Reading the format…" : "1. See the format profile"}
-            </button>
-          ) : (
-            <div className="profile" aria-label="Format profile (editable)">
-              <p className="sub" style={{ margin: "0 0 8px" }}>Format profile: edit anything; new questions follow it.</p>
-              <label>Before the question<input value={profile.stimulus} onChange={(e) => editProfile("stimulus", e.target.value)} /></label>
-              <label>Question style<input value={profile.stem} onChange={(e) => editProfile("stem", e.target.value)} /></label>
-              <label>Answer choices<input value={profile.choices} onChange={(e) => editProfile("choices", e.target.value)} /></label>
-              <label>Wrong-answer traps (comma-separated)<input value={profile.traps.join(", ")} onChange={(e) => editProfile("traps", e.target.value)} /></label>
-              <div className="chips">{profile.traps.map((t) => <span key={t} className="chip">{t}</span>)}</div>
-              <label>Skills (comma-separated)<input value={profile.skills.join(", ")} onChange={(e) => editProfile("skills", e.target.value)} /></label>
-              <div className="chips">{profile.skills.map((t) => <span key={t} className="chip alt">{t}</span>)}</div>
-              <button className="ghost small" onClick={() => setProfile(null)}>Reset profile</button>
-            </div>
-          )}
-          <label>Topic (optional)<input placeholder="e.g. hearsay, enzyme kinetics, quadratics" value={topic} onChange={(e) => setTopic(e.target.value)} /></label>
-          <label>Difficulty: <b>{difficulty}/10</b>
-            <input type="range" min={1} max={10} value={difficulty} onChange={(e) => setDifficulty(+e.target.value)} />
-          </label>
-          <div className="row" role="radiogroup" aria-label="Mode">
-            <button className={mode === "test" ? "" : "ghost"} onClick={() => setMode("test")}>Practice test</button>
-            <button className={mode === "drill" ? "" : "ghost"} onClick={() => setMode("drill")}>Adaptive drill</button>
+export default function PracticePage() {
+  const [profile, setProfile] = useState<FormatProfile>(PRESETS[0]);
+  const [vibe, setVibe] = useState(0);
+  const [pasted, setPasted] = useState("");
+  const [reading, setReading] = useState(false);
+  const [topics, setTopics] = useState<string[]>([]);
+  const [topicDraft, setTopicDraft] = useState("");
+  const [activeTopics, setActiveTopics] = useState<string[]>([]);
+  const [readNotice, setReadNotice] = useState<string | null>(null);
+
+  const [mode, setMode] = useState<Mode>("test");
+  const [formatFilter, setFormatFilter] = useState<"all" | "tests" | "classroom">("all");
+  const [count, setCount] = useState(5);
+  const [difficulty, setDifficulty] = useState(5);
+  const [timed, setTimed] = useState(true);
+  const [studyMethod, setStudyMethod] = useState(1);
+  const [studyLeft, setStudyLeft] = useState(0);
+  const [studyRunning, setStudyRunning] = useState(false);
+  const [quizActive, setQuizActive] = useState(false);
+  const [quizError, setQuizError] = useState<string | null>(null);
+  const [customizeOpen, setCustomizeOpen] = useState(false);
+  const [testMenuOpen, setTestMenuOpen] = useState(false);
+  const [carouselDir, setCarouselDir] = useState<1 | -1>(1);
+  const [roomLeaving, setRoomLeaving] = useState<1 | -1 | null>(null);
+  const [spark, setSpark] = useState(0);
+
+  const [phase, setPhase] = useState<Phase>("setup");
+  const [tab, setTab] = useState<"test" | "results" | "profile">("test");
+  const [direction, setDirection] = useState<1 | -1>(1);
+  const [session, setSession] = useState<PracticeResponse | null>(null);
+  const [answers, setAnswers] = useState<Record<string, number>>({});
+  const [reported, setReported] = useState<Record<string, boolean>>({});
+  const [error, setError] = useState<string | null>(null);
+
+  const [timeLeft, setTimeLeft] = useState(0);
+  const [testIndex, setTestIndex] = useState(0);
+  const [drillIndex, setDrillIndex] = useState(0);
+  const [drillDifficulty, setDrillDifficulty] = useState(5);
+  const [streak, setStreak] = useState(0);
+  const [adding, setAdding] = useState(false);
+  const fetching = useRef(false);
+  const quizStarting = useRef(false);
+  const studyEnd = useRef(0);
+  const testEnd = useRef(0);
+  const sessionStart = useRef(0);
+  const awarded = useRef(false);
+  const requestToken = useRef(0);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const openerRef = useRef<HTMLElement | null>(null);
+
+  const stats = useStudyStats();
+  const goalPercent = Math.min(100, Math.round((stats.minutes / DAILY_GOAL_MIN) * 100));
+  const prevMinutes = useRef(stats.minutes);
+  const statsReady = useRef(false);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      statsReady.current = true;
+    }, 700);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  useEffect(() => {
+    if (statsReady.current && stats.minutes > prevMinutes.current) {
+      setSpark((count) => count + 1);
+    }
+    prevMinutes.current = stats.minutes;
+  }, [stats.minutes]);
+
+  useEffect(() => {
+    if (phase !== "test" || !timed || quizActive) return;
+    const timer = window.setInterval(() => {
+      const remaining = Math.max(0, Math.ceil((testEnd.current - Date.now()) / 1000));
+      setTimeLeft((current) => (current === remaining ? current : remaining));
+      if (remaining === 0) {
+        window.clearInterval(timer);
+        setPhase("results");
+        setTab("results");
+      }
+    }, 250);
+    return () => window.clearInterval(timer);
+  }, [phase, timed, quizActive]);
+
+  useEffect(() => {
+    if (!customizeOpen && !testMenuOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      if (customizeOpen) closeCustomize();
+      setTestMenuOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [customizeOpen, testMenuOpen]);
+
+  function openCustomize() {
+    openerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setCustomizeOpen(true);
+  }
+
+  function closeCustomize() {
+    setCustomizeOpen(false);
+    const opener = openerRef.current;
+    openerRef.current = null;
+    if (opener) window.setTimeout(() => opener.focus(), 0);
+  }
+
+  useEffect(() => {
+    if (!customizeOpen) return;
+    const node = dialogRef.current;
+    if (!node) return;
+    node.focus();
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Tab") return;
+      const items = Array.from(
+        node.querySelectorAll<HTMLElement>(
+          'button:not([disabled]):not([tabindex="-1"]), [href], input:not([disabled]), select, textarea, [tabindex]:not([tabindex="-1"])',
+        ),
+      ).filter((item) => item.offsetParent !== null);
+      if (!items.length) return;
+      const first = items[0];
+      const last = items[items.length - 1];
+      if (event.shiftKey && (document.activeElement === first || document.activeElement === node)) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    node.addEventListener("keydown", onKey);
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      node.removeEventListener("keydown", onKey);
+      document.body.style.overflow = previousOverflow;
+    };
+  }, [customizeOpen]);
+
+  function choosePreset(preset: FormatProfile) {
+    setProfile(preset);
+    setVibe(Math.max(0, PRESETS.indexOf(preset)));
+    setReadNotice(null);
+    setError(null);
+  }
+
+  function addTopic() {
+    const value = topicDraft.trim().replace(/\s+/g, " ").slice(0, 40);
+    if (!value || topics.length >= 6) return;
+    if (topics.some((topic) => topic.toLowerCase() === value.toLowerCase())) {
+      setTopicDraft("");
+      return;
+    }
+    setTopics((current) => [...current, value]);
+    setTopicDraft("");
+  }
+
+  function removeTopic(topic: string) {
+    setTopics((current) => current.filter((item) => item !== topic));
+  }
+
+  function cycleVibe(direction: number) {
+    if (roomLeaving) return;
+    const dir: 1 | -1 = direction > 0 ? 1 : -1;
+    setCarouselDir(dir);
+    const next = (vibe + direction + PRESETS.length) % PRESETS.length;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      choosePreset(PRESETS[next]);
+      return;
+    }
+    setRoomLeaving(dir);
+    window.setTimeout(() => {
+      choosePreset(PRESETS[next]);
+      setRoomLeaving(null);
+    }, 140);
+  }
+
+  async function readFormat() {
+    setReading(true);
+    setError(null);
+    setReadNotice(null);
+    try {
+      const data = await postJson<{
+        profile: FormatProfile;
+        notice?: string;
+        fallback?: boolean;
+      }>("/api/profile", { examples: pasted });
+      setProfile(data.profile);
+      setReadNotice(
+        data.notice ??
+          (data.fallback
+            ? "We used the nearest preset. Edit it below."
+            : "Format read. Edit anything below."),
+      );
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Could not read the format.");
+    } finally {
+      setReading(false);
+    }
+  }
+
+  async function start(nextMode: Mode) {
+    const requestTopics = [...topics];
+    const token = ++requestToken.current;
+    setMode(nextMode);
+    setActiveTopics(requestTopics);
+    setTab("test");
+    setPhase("loading");
+    setError(null);
+    setSession(null);
+    setAnswers({});
+    setReported({});
+    awarded.current = false;
+    quizStarting.current = false;
+    setQuizActive(false);
+    setQuizError(null);
+    setStudyRunning(false);
+    sessionStart.current = Date.now();
+    try {
+      const data = await postJson<PracticeResponse>("/api/practice", {
+        profile,
+        mode: nextMode,
+        count: nextMode === "test" ? count : 4,
+        difficulty,
+        topics: requestTopics,
+      });
+      if (token !== requestToken.current) return;
+      setSession(data);
+      if (nextMode === "test") {
+        const seconds = timed ? data.questions.length * profile.secondsPerQuestion : 0;
+        testEnd.current = timed ? Date.now() + seconds * 1000 : 0;
+        setTimeLeft(seconds);
+        setTestIndex(0);
+        setPhase("test");
+      } else {
+        setDrillIndex(0);
+        setDrillDifficulty(difficulty);
+        setStreak(0);
+        setPhase("drill");
+      }
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    } catch (caught) {
+      if (token !== requestToken.current) return;
+      setError(caught instanceof Error ? caught.message : "Something went wrong.");
+      setPhase("setup");
+    }
+  }
+
+  const loadMore = useCallback(async () => {
+    if (fetching.current) return;
+    fetching.current = true;
+    const token = ++requestToken.current;
+    setAdding(true);
+    try {
+      const usedIds = session?.questions.map((question) => question.id) ?? [];
+      const data = await postJson<PracticeResponse>("/api/practice", {
+        profile,
+        mode: "drill",
+        count: 3,
+        difficulty: drillDifficulty,
+        topics: activeTopics,
+        exclude: usedIds,
+      });
+      if (token !== requestToken.current) return;
+      if (!data.questions.length) {
+        setError("No new questions came back. Try again, or end the drill.");
+        return;
+      }
+      setSession((previous) =>
+        previous
+          ? {
+              ...previous,
+              questions: [...previous.questions, ...data.questions],
+              stats: {
+                generated: previous.stats.generated + data.stats.generated,
+                solvedBlind: previous.stats.solvedBlind + data.stats.solvedBlind,
+                ambiguous: previous.stats.ambiguous + data.stats.ambiguous,
+                wrongKey: previous.stats.wrongKey + data.stats.wrongKey,
+                passed: previous.stats.passed + data.stats.passed,
+                thrownOut: previous.stats.thrownOut + data.stats.thrownOut,
+              },
+              costUsd: previous.costUsd + data.costUsd,
+              ms: previous.ms + data.ms,
+              checked: previous.checked && data.checked,
+              notice: [previous.notice, data.notice].filter(Boolean).join(" ") || undefined,
+            }
+          : previous,
+      );
+    } catch (caught) {
+      if (token === requestToken.current) {
+        setError(caught instanceof Error ? caught.message : "Could not load more questions.");
+      }
+    } finally {
+      fetching.current = false;
+      setAdding(false);
+    }
+  }, [profile, drillDifficulty, activeTopics, session]);
+
+  const beginQuiz = useCallback(async () => {
+    if (quizStarting.current) return;
+    quizStarting.current = true;
+    requestToken.current += 1;
+    setStudyRunning(false);
+    setQuizActive(true);
+    setTab("test");
+    setPhase("loading");
+    setAnswers({});
+    setReported({});
+    setQuizError(null);
+    setError(null);
+    try {
+      const data = await postJson<PracticeResponse>("/api/practice", {
+        profile,
+        mode: "test",
+        count,
+        difficulty,
+        topics: activeTopics,
+      });
+      setSession(data);
+      setMode("test");
+      setTimeLeft(0);
+      testEnd.current = 0;
+      setTestIndex(0);
+      setPhase("test");
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    } catch (caught) {
+      quizStarting.current = false;
+      setQuizError(caught instanceof Error ? caught.message : "Could not write the quiz.");
+      setQuizActive(false);
+      setPhase("study");
+      setStudyLeft(0);
+    }
+  }, [profile, count, difficulty, activeTopics]);
+
+  useEffect(() => {
+    if (phase !== "study" || !studyRunning) return;
+    const timer = window.setInterval(() => {
+      const remaining = Math.max(0, Math.ceil((studyEnd.current - Date.now()) / 1000));
+      setStudyLeft((current) => (current === remaining ? current : remaining));
+      if (remaining === 0) {
+        window.clearInterval(timer);
+        void beginQuiz();
+      }
+    }, 250);
+    return () => window.clearInterval(timer);
+  }, [phase, studyRunning, beginQuiz]);
+
+  function startStudy(index: number, startedAt: number) {
+    if (phase === "loading") return;
+    const seconds = STUDY_METHODS[index].minutes * 60;
+    requestToken.current += 1;
+    setStudyMethod(index);
+    setStudyLeft(seconds);
+    studyEnd.current = startedAt + seconds * 1000;
+    setStudyRunning(true);
+    setQuizActive(false);
+    setQuizError(null);
+    setAnswers({});
+    setReported({});
+    setSession(null);
+    setError(null);
+    setTab("test");
+    setPhase("study");
+    setActiveTopics([...topics]);
+    awarded.current = false;
+    quizStarting.current = false;
+    sessionStart.current = startedAt;
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function resetStudy(now: number) {
+    const seconds = STUDY_METHODS[studyMethod].minutes * 60;
+    setStudyLeft(seconds);
+    studyEnd.current = now + seconds * 1000;
+    setStudyRunning(true);
+    setQuizError(null);
+    setQuizActive(false);
+    quizStarting.current = false;
+  }
+
+  function toggleStudy(now: number) {
+    if (studyRunning) {
+      const remaining = Math.max(0, Math.ceil((studyEnd.current - now) / 1000));
+      setStudyRunning(false);
+      if (remaining === 0) void beginQuiz();
+      else setStudyLeft(remaining);
+      return;
+    }
+    studyEnd.current = now + studyLeft * 1000;
+    setStudyRunning(true);
+  }
+
+  function answerDrill(choice: number) {
+    const question = session?.questions[drillIndex];
+    if (!question || answers[question.id] !== undefined) return;
+    setAnswers((previous) => ({ ...previous, [question.id]: choice }));
+    if (choice === question.answerIndex) {
+      if (streak + 1 >= 2) {
+        setStreak(0);
+        setDrillDifficulty((level) => Math.min(10, level + 1));
+      } else {
+        setStreak(streak + 1);
+      }
+    } else {
+      setStreak(0);
+      setDrillDifficulty((level) => Math.max(1, level - 1));
+    }
+  }
+
+  function nextDrill() {
+    const next = drillIndex + 1;
+    setDrillIndex(next);
+    if (session && next >= session.questions.length - 1) void loadMore();
+  }
+
+  const answeredQuestions = useMemo(
+    () =>
+      session
+        ? session.questions.filter((question) => answers[question.id] !== undefined)
+        : [],
+    [session, answers],
+  );
+  const drillRight = answeredQuestions.filter(
+    (question) => answers[question.id] === question.answerIndex,
+  ).length;
+
+  useEffect(() => {
+    if (phase !== "results" || !session || awarded.current) return;
+    awarded.current = true;
+    addFocusMinutes((Date.now() - sessionStart.current) / 60000);
+    const list = mode === "test" ? session.questions : answeredQuestions;
+    addBeans(list.filter((question) => answers[question.id] === question.answerIndex).length);
+  }, [phase, session, mode, answers, answeredQuestions]);
+
+  const setupVisible = phase === "setup" || phase === "loading" || phase === "results";
+
+  function finish() {
+    setPhase("results");
+    setTab("results");
+  }
+
+  function goTo(index: number) {
+    if (!session) return;
+    const next = Math.max(0, Math.min(session.questions.length - 1, index));
+    setDirection(next > testIndex ? 1 : -1);
+    setTestIndex(next);
+  }
+  const shownPresets = PRESETS.filter((preset) =>
+    formatFilter === "all"
+      ? true
+      : formatFilter === "classroom"
+        ? preset.name === "Classroom quiz"
+        : preset.name !== "Classroom quiz",
+  );
+
+  return (
+    <div className="flex flex-1 flex-col">
+      <TopBar active="test" />
+
+      <main className="page-in mx-auto w-full max-w-6xl flex-1 px-3 pb-32 pt-6 sm:px-6 sm:pt-10">
+        {error ? (
+          <div
+            role="alert"
+            className="pop mb-5 rounded-[18px] border-2 border-warn bg-warn-soft px-4 py-3 text-sm font-semibold text-warn"
+          >
+            {error}
           </div>
-          {mode === "test" && <label>Questions<input type="number" min={1} max={20} value={count} onChange={(e) => setCount(+e.target.value)} /></label>}
-          <button disabled={busy || (examId === CUSTOM_ID && !examples.trim())} onClick={start}>{busy ? "Writing questions…" : "Start"}</button>
-          {error && <p className="bad">{error}</p>}
+        ) : null}
+
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+          <TabBar tab={tab} onTab={setTab} />
+          <p className="hidden text-xs font-semibold text-muted sm:block">
+            {tab === "test"
+              ? phase === "test"
+                ? "Answer at your pace"
+                : phase === "drill"
+                  ? "Adaptive drill"
+                  : "Set up and take a test"
+              : tab === "results"
+                ? "Your last score"
+                : "Edit your test format"}
+          </p>
         </div>
-      )}
 
-      {pipeline && (
-        <details className="card pipeline">
-          <summary>Generated {pipeline.checked} → solved blind → ambiguity check → <b>{pipeline.passed} passed</b>{pipeline.rejected.length ? `, ${pipeline.rejected.length} thrown out` : ""}</summary>
-          {pipeline.rejected.length > 0 && <ul>{pipeline.rejected.map((r, k) => <li key={k}><i>{r.stem}…</i><br />{r.reason}</li>)}</ul>}
-        </details>
-      )}
+        {tab === "test" && setupVisible && (
+          <div className="space-y-8">
+            <Panel innerClassName="load-in flex flex-wrap items-center justify-between gap-2 p-3 [animation-delay:60ms]">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="eyebrow">Test</span>
+                <div className="relative">
+                  <button
+                    type="button"
+                    className="btn"
+                    aria-haspopup="listbox"
+                    aria-expanded={testMenuOpen}
+                    onClick={() => setTestMenuOpen((open) => !open)}
+                  >
+                    {profile.name}
+                    <span className="btn-arrow" aria-hidden="true">
+                      ▾
+                    </span>
+                  </button>
+                  {testMenuOpen ? (
+                    <>
+                      <button
+                        type="button"
+                        className="fixed inset-0 z-20 cursor-default"
+                        aria-label="Close test menu"
+                        onClick={() => setTestMenuOpen(false)}
+                      />
+                      <div
+                        role="listbox"
+                        aria-label="Test format"
+                        className="panel pop absolute left-0 top-full z-30 mt-2 w-[min(19rem,calc(100vw-3rem))] p-2"
+                      >
+                        {PRESETS.map((preset) => {
+                          const active = profile.name === preset.name;
+                          return (
+                            <button
+                              key={preset.name}
+                              type="button"
+                              role="option"
+                              aria-selected={active}
+                              onClick={() => {
+                                choosePreset(preset);
+                                setTestMenuOpen(false);
+                              }}
+                              className={`flex w-full items-start justify-between gap-3 rounded-[10px] px-2.5 py-2 text-left transition-colors hover:bg-surface ${
+                                active ? "bg-honey" : ""
+                              }`}
+                            >
+                              <span className="min-w-0">
+                                <span className="block text-sm font-extrabold">{preset.name}</span>
+                                <span className="mt-0.5 block text-[11px] leading-[1.5] text-muted">
+                                  {preset.summary}
+                                </span>
+                              </span>
+                              {active ? (
+                                <span className="shrink-0 text-sm font-black" aria-hidden="true">
+                                  ✓
+                                </span>
+                              ) : null}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </>
+                  ) : null}
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Btn variant="secondary" onClick={() => setTab("profile")}>
+                  Edit test
+                </Btn>
+                <Btn variant="secondary" onClick={openCustomize}>
+                  Make your own
+                </Btn>
+              </div>
+            </Panel>
 
-      {items.length > 0 && mode === "test" && (
-        <>
-          <p className="sub">{fmt?.name ?? "Custom"} · {section || fmt?.sections[0] || ""} · difficulty {difficulty}/10
-            {secondsLeft !== null && !submitted && <> · ⏱ {Math.floor(secondsLeft / 60)}:{String(secondsLeft % 60).padStart(2, "0")}</>}</p>
-          {report && (
-            <div className="card">
-              <div className="score">{report.score}<span style={{ fontSize: 20 }}>/{items.length}</span></div>
-              <ul>{Object.entries(report.by).map(([k, v]) => <li key={k}>{k}: {v.right}/{v.total}</li>)}</ul>
-              <div className="row">
-                <button onClick={() => { setDifficulty(Math.min(10, difficulty + (report.score / items.length >= 0.8 ? 1 : 0))); setItems([]); }}>New test</button>
+            <Panel innerClassName="load-in p-4 sm:p-7 [animation-delay:120ms]">
+              <div>
+                <p className="eyebrow">Your test</p>
+                <h1 className="mt-2 max-w-2xl font-display text-[clamp(2.1rem,5.5vw,3.4rem)] leading-[0.98]">
+                  <Typewriter
+                    segments={[{ text: "Pick your " }, { text: "test", highlight: true }]}
+                  />
+                </h1>
+                <p className="mt-2 max-w-xl text-sm leading-[1.65] text-muted">
+                  Choose a test, set the pace, then start. Every question is written and checked
+                  before you see it.
+                </p>
+              </div>
+
+              <div className="mt-5 flex items-center gap-2 sm:gap-3">
+                <button
+                  type="button"
+                  className="icon-btn hidden sm:flex"
+                  aria-label="Previous test"
+                  onClick={() => cycleVibe(-1)}
+                >
+                  ←
+                </button>
+
+                <div
+                  key={profile.name}
+                  className={`min-w-0 flex-1 ${
+                    roomLeaving
+                      ? roomLeaving === 1
+                        ? "room-leave-right"
+                        : "room-leave-left"
+                      : carouselDir === 1
+                        ? "room-in-right"
+                        : "room-in-left"
+                  }`}
+                >
+                  <div className="panel-soft relative flex h-full w-full min-w-0 flex-col gap-4 p-3 sm:flex-row sm:items-center sm:gap-5 sm:p-4">
+                  <div className="relative mx-auto w-36 shrink-0 sm:mx-0 sm:w-40">
+                    <span className="tape" aria-hidden="true" />
+                    <StudyIcon
+                      kind={iconForName(profile.name)}
+                      tone={vibe}
+                      className="w-full"
+                      label={ICON_LABELS[iconForName(profile.name)]}
+                    />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="font-display text-xl font-bold leading-tight sm:text-2xl">
+                        {profile.name}
+                      </p>
+                      <div className="flex shrink-0 gap-1.5 sm:hidden">
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          aria-label="Previous test"
+                          onClick={() => cycleVibe(-1)}
+                        >
+                          ←
+                        </button>
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          aria-label="Next test"
+                          onClick={() => cycleVibe(1)}
+                        >
+                          →
+                        </button>
+                      </div>
+                    </div>
+                    <p className="mt-1 hidden text-xs leading-[1.6] text-muted sm:block">
+                      {profile.summary}
+                    </p>
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      <span className="pill nums">{profile.optionsPerQuestion} choices</span>
+                      <span className="pill">
+                        <span className="nums">{profile.secondsPerQuestion}</span>s each
+                      </span>
+                      <span className="pill">
+                        <span className="nums">{profile.skills.length}</span> skills
+                      </span>
+                    </div>
+                    {topics.length ? (
+                      <p className="mt-1.5 line-clamp-1 text-[11px] font-semibold text-muted">
+                        Topics: {topics.join(", ")}
+                      </p>
+                    ) : null}
+                  </div>
+                  <div className="w-full shrink-0 border-t-2 border-ink/15 pt-3 sm:w-56 sm:border-l-2 sm:border-t-0 sm:border-ink/15 sm:pl-5 sm:pt-0">
+                    <div className="flex items-center justify-between text-[11px] font-extrabold">
+                      <span>Today&apos;s focus</span>
+                      <span className="nums text-muted">
+                        {stats.minutes} / {DAILY_GOAL_MIN} min
+                      </span>
+                    </div>
+                    <div className="relative mt-1.5 flex items-center gap-2 sm:block">
+                      <div className="track min-w-0 flex-1">
+                        <div className="fill" style={{ width: `${goalPercent}%` }} />
+                      </div>
+                      {spark > 0 ? (
+                        <span key={spark} className="sparkle" aria-hidden="true">
+                          ✦
+                        </span>
+                      ) : null}
+                      <Btn
+                        className="shrink-0 sm:mt-3 sm:w-full"
+                        onClick={() => start("test")}
+                        disabled={phase === "loading"}
+                        trailing="→"
+                      >
+                        {phase === "loading" ? "Writing…" : "Start test"}
+                      </Btn>
+                    </div>
+                  </div>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  className="icon-btn hidden sm:flex"
+                  aria-label="Next test"
+                  onClick={() => cycleVibe(1)}
+                >
+                  →
+                </button>
+              </div>
+            </Panel>
+
+            <section className="load-in [animation-delay:180ms]">
+              <div className="flex flex-wrap items-end justify-between gap-2">
+                <h2 className="font-display text-2xl font-bold">Choose a test</h2>
+                <p className="text-xs font-semibold text-muted">
+                  Pick a format. Everything stays editable.
+                </p>
+              </div>
+              <div className="mt-2.5 flex flex-wrap gap-1.5">
+                {(
+                  [
+                    ["all", "All"],
+                    ["tests", "Test prep"],
+                    ["classroom", "Classroom"],
+                  ] as const
+                ).map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => setFormatFilter(id)}
+                    aria-pressed={formatFilter === id}
+                    className={`pill transition-colors duration-200 ${
+                      formatFilter === id ? "pill-honey" : "hover:bg-surface"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <div
+                key={formatFilter}
+                className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-4"
+              >
+                {shownPresets.map((preset, order) => {
+                  const index = PRESETS.indexOf(preset);
+                  const active = profile.name === preset.name && profile.source === "preset";
+                  return (
+                    <button
+                      key={preset.name}
+                      type="button"
+                      onClick={() => choosePreset(preset)}
+                      aria-pressed={active}
+                      className={`toy-tile card-in ${active ? "is-active" : ""}`}
+                      style={{ animationDelay: `${order * 35}ms` }}
+                    >
+                      <StudyIcon kind={iconForName(preset.name)} tone={index} className="w-full" />
+                      <span className="mt-1 font-display text-[15px] font-bold leading-tight">
+                        {preset.name}
+                      </span>
+                      <span className="line-clamp-2 text-[11px] leading-[1.5] text-muted">
+                        {preset.summary}
+                      </span>
+                      <span className="mt-auto flex w-full flex-wrap items-center gap-1.5 pt-1.5">
+                        <span className="pill pill-soft nums">
+                          {preset.optionsPerQuestion} choices
+                        </span>
+                        <span className="pill pill-soft nums">
+                          {preset.secondsPerQuestion}s
+                        </span>
+                        {active ? <span className="pill pill-honey">Here</span> : null}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+
+            <section className="load-in [animation-delay:210ms]">
+              <div className="flex flex-wrap items-end justify-between gap-2">
+                <h2 className="font-display text-2xl font-bold">Study methods</h2>
+                <p className="text-xs font-semibold text-muted">
+                  Pick a timer. A quiz starts when time is done.
+                </p>
+              </div>
+              <div className="mt-2.5 grid gap-2.5 sm:grid-cols-3">
+                {STUDY_METHODS.map((method, index) => (
+                  <button
+                    key={method.id}
+                    type="button"
+                    onClick={() => startStudy(index, Date.now())}
+                    disabled={phase === "loading"}
+                    className="toy-tile !justify-start text-left disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    <span className="flex w-full items-center justify-between gap-2">
+                      <span className="font-display text-[15px] font-bold leading-tight">
+                        {method.name}
+                      </span>
+                      <span className="pill pill-soft nums">{method.minutes} min</span>
+                    </span>
+                    <span className="text-[11px] leading-[1.5] text-muted">{method.note}</span>
+                    <span className="mt-auto pt-1 text-[11px] font-extrabold text-muted">
+                      Start timer →
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </section>
+
+            <Panel innerClassName="load-in p-4 sm:p-6 [animation-delay:240ms]">
+              <div className="flex flex-wrap items-start justify-between gap-4">
+                <div className="min-w-0">
+                  <p className="eyebrow">Format details</p>
+                  <p className="mt-1 font-display text-2xl font-bold leading-tight">
+                    {profile.name}
+                  </p>
+                  <p className="mt-1 max-w-2xl text-xs leading-[1.7] text-muted">
+                    {profile.summary}
+                  </p>
+                  <div className="mt-3 flex flex-wrap gap-1.5">
+                    {profile.skills.slice(0, 4).map((skill) => (
+                      <span key={skill.name} className="pill pill-soft">
+                        {skill.name}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+                <Btn variant="secondary" onClick={() => setTab("profile")}>
+                  Edit test
+                </Btn>
+              </div>
+            </Panel>
+
+            {phase === "loading" ? (
+              <p role="status" aria-live="polite" className="animate-pulse text-center text-xs font-bold text-muted">
+                {quizActive ? "Writing your quiz…" : "Writing and checking the questions…"}
+              </p>
+            ) : null}
+          </div>
+        )}
+
+        {tab === "test" && phase === "study" ? (
+          <StudyTimer
+            method={STUDY_METHODS[studyMethod]}
+            left={studyLeft}
+            running={studyRunning}
+            error={quizError}
+            profileName={profile.name}
+            count={count}
+            onToggle={() => toggleStudy(Date.now())}
+            onReset={() => resetStudy(Date.now())}
+            onQuiz={() => void beginQuiz()}
+          />
+        ) : null}
+
+        {tab === "test" && phase === "test" && session ? (
+          <div className="load-in mx-auto grid max-w-6xl gap-4 pb-24 lg:grid-cols-[minmax(0,1fr)_20rem]">
+            {session.questions[testIndex] ? (
+              <div
+                key={session.questions[testIndex].id}
+                className={`min-w-0 ${direction === 1 ? "q-in-right" : "q-in-left"}`}
+              >
+                <QuestionCard
+                  question={session.questions[testIndex]}
+                  index={testIndex}
+                  total={session.questions.length}
+                  selected={answers[session.questions[testIndex].id]}
+                  revealed={false}
+                  onSelect={(choice) =>
+                    setAnswers((previous) => ({
+                      ...previous,
+                      [session.questions[testIndex].id]: choice,
+                    }))
+                  }
+                  meta={
+                    quizActive ? (
+                      <span className="pill pill-honey">Study quiz</span>
+                    ) : timed ? (
+                      <span
+                        className={`pill nums ${timeLeft <= 30 ? "!border-warn !bg-warn-soft !text-warn" : ""}`}
+                      >
+                        {formatClock(timeLeft)}
+                      </span>
+                    ) : null
+                  }
+                />
+              </div>
+            ) : null}
+
+            <aside className="flex flex-col gap-4">
+              <Panel innerClassName="p-4">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="pill pill-honey">{profile.name}</span>
+                  <span className="eyebrow">Progress</span>
+                </div>
+                {activeTopics.length ? (
+                  <div className="mt-2 flex flex-wrap gap-1">
+                    {activeTopics.map((topic) => (
+                      <span key={topic} className="pill pill-soft text-[10px]">
+                        {topic}
+                      </span>
+                    ))}
+                  </div>
+                ) : null}
+                <div className="q-rail mt-3" role="group" aria-label="Question progress">
+                  {session.questions.map((question, index) => (
+                    <button
+                      key={question.id}
+                      type="button"
+                      className="q-seg"
+                      data-current={index === testIndex}
+                      data-answered={answers[question.id] !== undefined}
+                      aria-label={`Question ${index + 1}${
+                        answers[question.id] !== undefined ? ", answered" : ""
+                      }`}
+                      aria-current={index === testIndex ? "step" : undefined}
+                      onClick={() => goTo(index)}
+                    >
+                      <span className="q-seg-bar">
+                        <span />
+                      </span>
+                    </button>
+                  ))}
+                </div>
+                <p className="mt-2 text-xs font-semibold text-muted">
+                  <span className="nums">{Object.keys(answers).length}</span> of{" "}
+                  {session.questions.length} answered
+                </p>
+                <Btn variant="secondary" className="mt-4 w-full" onClick={finish}>
+                  {quizActive ? "Finish quiz" : "Submit test"}
+                </Btn>
+              </Panel>
+
+              <QualityLine
+                stats={session.stats}
+                checked={session.checked}
+                costUsd={session.costUsd}
+                ms={session.ms}
+                models={session.models}
+                offline={session.offline}
+              />
+
+              {session.notice ? (
+                <p className="pop rounded-[16px] border-2 border-warn bg-warn-soft px-4 py-2.5 text-xs font-semibold leading-[1.6] text-warn">
+                  {session.notice}
+                </p>
+              ) : null}
+            </aside>
+
+            <Panel
+              className="fixed bottom-4 left-1/2 z-30 w-[calc(100%-1.5rem)] max-w-6xl -translate-x-1/2"
+              innerClassName="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 sm:px-6"
+            >
+              <Btn
+                variant="secondary"
+                onClick={() => goTo(testIndex - 1)}
+                disabled={testIndex === 0}
+              >
+                Back
+              </Btn>
+              <div className="flex items-center gap-2">
+                <span className="hidden text-xs font-extrabold text-muted sm:inline">Question</span>
+                <span className="pill pill-soft nums">
+                  {testIndex + 1} / {session.questions.length}
+                </span>
+              </div>
+              {testIndex < session.questions.length - 1 ? (
+                <Btn onClick={() => goTo(testIndex + 1)} trailing="→">
+                  Next
+                </Btn>
+              ) : (
+                <Btn onClick={finish} trailing="→">
+                  Finish
+                </Btn>
+              )}
+            </Panel>
+          </div>
+        ) : null}
+
+        {tab === "test" && phase === "drill" && session ? (
+          <div className="mx-auto max-w-3xl rise space-y-4">
+            <Panel innerClassName="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5">
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span className="pill pill-honey">Drill</span>
+                <span key={drillDifficulty} className="pop pill pill-soft nums">
+                  level {drillDifficulty}
+                </span>
+                <span className="pill pill-soft nums">
+                  {drillRight}/{answeredQuestions.length} right
+                </span>
+              </div>
+              <Btn variant="ghost" onClick={finish}>
+                End drill
+              </Btn>
+            </Panel>
+
+            <QualityLine
+              stats={session.stats}
+              checked={session.checked}
+              costUsd={session.costUsd}
+              ms={session.ms}
+              models={session.models}
+              offline={session.offline}
+            />
+
+            {session.notice ? (
+              <p className="pop rounded-[16px] border-2 border-warn bg-warn-soft px-4 py-2.5 text-xs font-semibold leading-[1.6] text-warn">
+                {session.notice}
+              </p>
+            ) : null}
+
+            {session.questions[drillIndex] ? (
+              <QuestionCard
+                key={session.questions[drillIndex].id}
+                question={session.questions[drillIndex]}
+                index={drillIndex}
+                total={Math.max(session.questions.length, drillIndex + 1)}
+                selected={answers[session.questions[drillIndex].id]}
+                revealed={answers[session.questions[drillIndex].id] !== undefined}
+                onSelect={answerDrill}
+                onReport={() =>
+                  setReported((previous) => ({
+                    ...previous,
+                    [session.questions[drillIndex].id]: true,
+                  }))
+                }
+                reported={reported[session.questions[drillIndex].id]}
+              />
+            ) : (
+              <div className="panel px-4 py-5 text-sm text-muted">
+                <p className={adding ? "animate-pulse" : ""}>
+                  {adding
+                    ? `Writing the next questions at level ${drillDifficulty}…`
+                    : "The next batch did not load."}
+                </p>
+                {!adding ? (
+                  <Btn variant="secondary" className="mt-3" onClick={() => void loadMore()}>
+                    Try again
+                  </Btn>
+                ) : null}
+              </div>
+            )}
+
+            {session.questions[drillIndex] &&
+            answers[session.questions[drillIndex].id] !== undefined ? (
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <p className="max-w-md text-sm font-semibold text-muted">
+                  {answers[session.questions[drillIndex].id] ===
+                  session.questions[drillIndex].answerIndex
+                    ? streak === 0
+                      ? "Two right in a row. The next question is one level harder."
+                      : "Correct. One more right and the level goes up."
+                    : `Not quite. The next question drops to level ${drillDifficulty}.`}
+                </p>
+                <Btn onClick={nextDrill}>Next question</Btn>
+              </div>
+            ) : null}
+
+            {adding ? (
+              <p className="animate-pulse text-center text-[11px] font-bold text-muted">
+                Writing more questions at level {drillDifficulty}…
+              </p>
+            ) : null}
+          </div>
+        ) : null}
+
+        {tab === "results" ? (
+          <div key="results" className="tab-in">
+            {session && phase === "results" ? (
+              <ScoreView
+                title={
+                  quizActive
+                    ? `${profile.name} · study quiz`
+                    : session.offline
+                      ? `${profile.name} · sample set`
+                      : profile.name
+                }
+                questions={mode === "test" ? session.questions : answeredQuestions}
+                answers={answers}
+                checked={session.checked}
+                onAgain={() => start(mode)}
+                onSetup={() => {
+                  setTab("test");
+                  setPhase("setup");
+                  setSession(null);
+                  setAnswers({});
+                  setReported({});
+                  setError(null);
+                  setQuizActive(false);
+                  setQuizError(null);
+                  setStudyRunning(false);
+                }}
+              />
+            ) : (
+              <Panel innerClassName="p-8 text-center">
+                <p className="eyebrow">Results</p>
+                <h2 className="mt-2 font-display text-3xl">
+                  {session ? "Test in progress" : "No results yet"}
+                </h2>
+                <p className="mx-auto mt-2 max-w-sm text-sm text-muted">
+                  {session
+                    ? "Finish the test to see your score. Your answers are safe."
+                    : "Finish a test or a drill and your score lands here."}
+                </p>
+                <Btn className="mt-5" onClick={() => setTab("test")} trailing="→">
+                  {session ? "Back to test" : "Set up a test"}
+                </Btn>
+              </Panel>
+            )}
+          </div>
+        ) : null}
+
+        {tab === "profile" ? (
+          <div
+            key="profile"
+            className="tab-in grid gap-5 lg:grid-cols-[1.1fr_0.9fr] lg:items-start"
+          >
+            <Panel innerClassName="p-4 sm:p-6">
+              <p className="eyebrow">Paste your own</p>
+              <p className="mt-1.5 text-xs leading-[1.7] text-muted">
+                Two or three questions are enough. Include the choices and the key if you have it.
+              </p>
+              <textarea
+                id="examples"
+                aria-label="Paste your own questions"
+                rows={6}
+                value={pasted}
+                onChange={(event) => setPasted(event.target.value)}
+                placeholder={"1. The author includes the story mainly to\nA) ...\nB) ...\nC) ...\nD) ..."}
+                className="field mt-2 resize-y leading-[1.6]"
+              />
+              <div className="mt-3 flex flex-wrap items-center gap-2.5">
+                <Btn
+                  variant="secondary"
+                  onClick={readFormat}
+                  disabled={reading || pasted.trim().length < 20}
+                >
+                  {reading ? "Reading the format…" : "Read my format"}
+                </Btn>
+                <span className="text-xs leading-[1.7] text-muted">
+                  Pasted examples go to Anthropic&apos;s Claude. Nothing is stored here.
+                </span>
+              </div>
+              {readNotice ? (
+                <p className="mt-3 rounded-[14px] border-[1.5px] border-ink/20 bg-surface px-3.5 py-2.5 text-xs font-semibold leading-[1.7] text-muted">
+                  {readNotice}
+                </p>
+              ) : null}
+              {profile.source === "fallback" ? (
+                <div className="pop mt-3 rounded-[14px] border-2 border-warn bg-warn-soft px-3.5 py-2.5 text-xs font-semibold leading-[1.6] text-warn">
+                  We could not read the pasted format, so this is the nearest preset. Edit the
+                  profile below.
+                </div>
+              ) : null}
+            </Panel>
+
+            <Panel innerClassName="p-4 sm:p-6">
+              <p className="eyebrow">Profile</p>
+              <p className="mt-1.5 text-xs leading-[1.7] text-muted">
+                This is what the writer copies. Change anything.
+              </p>
+              <ProfileEditor profile={profile} onChange={setProfile} />
+            </Panel>
+          </div>
+        ) : null}
+      </main>
+
+      {customizeOpen ? (
+        <div
+          ref={dialogRef}
+          tabIndex={-1}
+          className="fixed inset-0 z-50 flex items-end justify-center p-3 outline-none sm:items-center"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Make your own test"
+        >
+          <button
+            type="button"
+            tabIndex={-1}
+            className="absolute inset-0 cursor-default bg-black/40"
+            aria-label="Close make your own menu"
+            onClick={closeCustomize}
+          />
+          <Panel
+            className="pop relative max-h-[90vh] w-full max-w-lg overflow-y-auto"
+            innerClassName="p-5 sm:p-6"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="eyebrow">Make your own</p>
+                <p className="mt-1 font-display text-2xl font-bold leading-tight">
+                  Set your test
+                </p>
+              </div>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="Close make your own menu"
+                onClick={closeCustomize}
+              >
+                ×
+              </button>
+            </div>
+
+            <div className="mt-4 grid grid-cols-2 gap-2">
+              {(["test", "drill"] as Mode[]).map((option) => (
+                <button
+                  key={option}
+                  type="button"
+                  onClick={() => setMode(option)}
+                  aria-pressed={mode === option}
+                  className={`toy-tile !justify-start ${mode === option ? "is-active" : ""}`}
+                >
+                  <span className="font-display text-[15px] font-bold leading-tight">
+                    {option === "test" ? "Practice test" : "Adaptive drill"}
+                  </span>
+                  <span className="text-[11px] leading-[1.5] text-muted">
+                    {option === "test" ? "Mixed skills, one score." : "Two right, harder."}
+                  </span>
+                </button>
+              ))}
+            </div>
+
+            <div className="mt-4">
+              <div className="flex items-center justify-between text-xs font-bold text-muted">
+                <span>Topics</span>
+                <span className="nums">{topics.length} / 6</span>
+              </div>
+              <p className="mt-0.5 text-[11px] font-semibold leading-[1.5] text-muted">
+                Optional. Add subjects and the writer keeps the questions on them.
+              </p>
+              <div className="mt-2 flex gap-2">
+                <input
+                  type="text"
+                  value={topicDraft}
+                  onChange={(event) => setTopicDraft(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") {
+                      event.preventDefault();
+                      addTopic();
+                    }
+                  }}
+                  maxLength={40}
+                  placeholder="e.g. photosynthesis"
+                  aria-label="Add a topic"
+                  className="field min-w-0 flex-1"
+                />
+                <Btn
+                  variant="secondary"
+                  onClick={addTopic}
+                  disabled={!topicDraft.trim() || topics.length >= 6}
+                >
+                  Add
+                </Btn>
+              </div>
+              {topics.length ? (
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {topics.map((topic) => (
+                    <button
+                      key={topic}
+                      type="button"
+                      onClick={() => removeTopic(topic)}
+                      className="pill pill-soft cursor-pointer"
+                      aria-label={`Remove ${topic}`}
+                    >
+                      {topic}
+                      <span className="ml-1" aria-hidden="true">
+                        ×
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+
+            {mode === "test" ? (
+              <div className="mt-4 flex items-center justify-between gap-3">
+                <span className="text-xs font-bold text-muted">Questions</span>
+                <div className="flex gap-1.5">
+                  {[3, 5, 10].map((value) => (
+                    <button
+                      key={value}
+                      type="button"
+                      onClick={() => setCount(value)}
+                      aria-pressed={count === value}
+                      className={`nums rounded-full border-[1.5px] border-ink px-3 py-1 text-xs font-extrabold transition-colors duration-200 ${
+                        count === value
+                          ? "bg-honey text-[color:var(--on-accent)]"
+                          : "bg-elevated text-muted hover:text-ink"
+                      }`}
+                    >
+                      {value}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+
+            {mode === "test" ? (
+              <label className="mt-4 flex cursor-pointer items-center justify-between gap-3 text-xs font-bold text-muted">
+                <span>Timer and auto-submit</span>
+                <span className="relative inline-flex">
+                  <input
+                    type="checkbox"
+                    checked={timed}
+                    onChange={(event) => setTimed(event.target.checked)}
+                    className="peer sr-only"
+                  />
+                  <span className="h-5 w-9 rounded-full border-[1.5px] border-ink bg-surface transition-colors duration-200 peer-checked:bg-honey peer-focus-visible:ring-2 peer-focus-visible:ring-ink/40" />
+                  <span className="pointer-events-none absolute left-[3px] top-[3px] h-[14px] w-[14px] rounded-full border-[1.5px] border-ink bg-elevated transition-transform duration-200 peer-checked:translate-x-4" />
+                </span>
+              </label>
+            ) : null}
+
+            <div className="mt-4">
+              <div className="flex items-center justify-between text-xs font-bold text-muted">
+                <span>Difficulty</span>
+                <span className="nums text-ink">{difficulty} / 10</span>
+              </div>
+              <input
+                type="range"
+                min={1}
+                max={10}
+                step={1}
+                value={difficulty}
+                onChange={(event) => setDifficulty(Number(event.target.value))}
+                className="mt-2 w-full"
+                aria-label="Difficulty"
+              />
+              <div className="flex justify-between text-[10px] font-bold text-muted">
+                <span>easy</span>
+                <span>hard</span>
               </div>
             </div>
-          )}
-          {items.map((q, i) => renderQ(q, i, submitted))}
-          {!submitted && <button onClick={() => setSubmitted(true)}>Submit test</button>}
-        </>
-      )}
 
-      {items.length > 0 && mode === "drill" && items[idx] && (
-        <>
-          <p className="sub">Adaptive drill · difficulty {difficulty}/10 · 2 right in a row: harder, a miss: easier</p>
-          {renderQ(items[idx], idx, answers[idx] !== undefined && submitted)}
-          {!submitted
-            ? <button disabled={answers[idx] === undefined} onClick={() => setSubmitted(true)}>Check</button>
-            : <button disabled={busy} onClick={() => { setSubmitted(false); drillNext(); }}>{busy ? "Writing next…" : "Next →"}</button>}
-          <button className="ghost" style={{ marginLeft: 8 }} onClick={() => setItems([])}>End</button>
-        </>
-      )}
+            <p className="mt-3 text-xs font-semibold leading-relaxed text-muted">
+              {mode === "test"
+                ? `${count} questions · about ${Math.round(
+                    (count * profile.secondsPerQuestion) / 60,
+                  )} min · ${profile.name}`
+                : `Starts at level ${difficulty} · moves after every answer`}
+            </p>
 
-      <p className="sub" style={{ marginTop: 16, fontSize: 12 }}>AI cost this session: ${cost.toFixed(4)}</p>
-    </main>
+            <Btn
+              className="mt-4 w-full"
+              onClick={() => {
+                setCustomizeOpen(false);
+                start(mode);
+              }}
+              disabled={phase === "loading"}
+              trailing="→"
+            >
+              {phase === "loading"
+                ? "Writing and checking…"
+                : mode === "test"
+                  ? "Start test"
+                  : "Start drill"}
+            </Btn>
+          </Panel>
+        </div>
+      ) : null}
+
+      {tab === "test" && (phase === "test" || phase === "drill" || phase === "study") ? null : (
+        <Dock active={tab} hasResults={session !== null} onTab={setTab} />
+      )}
+    </div>
   );
 }

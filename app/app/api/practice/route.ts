@@ -1,124 +1,379 @@
-import { z } from "zod";
-import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
-import { client, REPORT_MODEL, usageOf } from "../../../lib/claude";
-import { FORMATS, CUSTOM_ID, type FormatProfile } from "../../../lib/exam-formats";
+import { NextResponse } from "next/server";
+import { callClaude, MODELS, hasKey, parseJson, totalCost } from "@/lib/ai";
+import { profileForPrompt, sanitizeProfile, type FormatProfile } from "@/lib/exam-formats";
+import { SAMPLE_QUESTIONS } from "@/lib/offline-deck";
+import type { PracticeResponse, QualityStats, Question, Usage } from "@/lib/types";
 
-const Question = z.object({
-  stem: z.string(),
-  options: z.array(z.string()).nullable().describe("Answer choices without letters, or null for a numeric/free answer"),
-  answer: z.string().describe("Exact text of the correct option, or the correct value"),
-  explanation: z.string().describe("Why the answer is right and why each tempting wrong option is wrong, 2-5 sentences"),
-  skill: z.string().describe("Short skill tag, e.g. 'Command of evidence', 'Hearsay', 'Enzyme kinetics'"),
-  traps: z.array(z.object({ option: z.string(), trap: z.string().describe("2-5 word name of the trap this wrong option uses") }))
-    .nullable().describe("One entry per WRONG option (exact option text); null when there are no options"),
-});
-const QSet = z.object({
-  passage: z.string().nullable().describe("Shared passage, fact pattern, or data for these questions; null for stand-alone questions"),
-  questions: z.array(Question),
-});
-const Output = z.object({ sets: z.array(QSet) });
+const GENERATOR_SYSTEM = `You write original practice questions that copy the shape of a given exam format. Return JSON only, with no prose.
 
-const LEVELS: Record<number, string> = {
-  1: "very easy: one step, direct recall, obvious wrong options",
-  2: "easy: one or two steps, clear wording",
-  3: "easy-medium",
-  4: "medium-easy",
-  5: "medium: typical test-day question",
-  6: "medium-hard",
-  7: "hard: multi-step reasoning, close distractors",
-  8: "very hard: subtle traps, careful reading required",
-  9: "among the hardest on a real test",
-  10: "hardest: several steps, every distractor tempting, still one unambiguous answer",
-};
-
-export async function POST(req: Request) {
-  const { examId, section, topic, count, difficulty, examples, profile } = (await req.json()) as {
-    examId: string; section?: string; topic?: string; count: number; difficulty: number; examples?: string; profile?: FormatProfile;
-  };
-  const n = Math.min(Math.max(1, Number(count) || 5), 20);
-  const d = Math.min(Math.max(1, Math.round(Number(difficulty) || 5)), 10);
-  const fmt = FORMATS.find((f) => f.id === examId);
-  if (!fmt && !(examId === CUSTOM_ID && examples?.trim())) {
-    return Response.json({ error: "Pick an exam, or paste example questions for a custom format." }, { status: 400 });
-  }
-
-  const formatBlock = fmt
-    ? `Format: ${fmt.spec}\nSection: ${section || fmt.sections[0]}`
-    : `Format: copy the STRUCTURE of these example questions (stimulus type and length, stem style, number and style of options, answer style). Do not copy their content.\n<examples>\n${examples}\n</examples>`;
-
-  const profileBlock = profile
-    ? `\nThe student reviewed and edited this format profile. Follow it exactly; it overrides the description above where they differ:
-- Stimulus: ${profile.stimulus}
-- Question stem: ${profile.stem}
-- Answer choices: ${profile.choices}
-- Build wrong answers with these traps: ${profile.traps.join("; ")}
-- Skills to test: ${profile.skills.join("; ")}`
-    : "";
-
-  const t0 = Date.now();
-  const res = await client.messages.parse({
-    model: REPORT_MODEL,
-    max_tokens: 16000,
-    output_config: { effort: "medium", format: zodOutputFormat(Output) },
-    system: `You write ORIGINAL practice questions that match a standardized test's format and difficulty.
-Rules:
-- Never reproduce or closely paraphrase real, published exam questions or passages. Invent new scenarios, parties, data and texts.
-- Each question has exactly one defensible correct answer; wrong options must be clearly wrong on careful reading.
-- Facts, science and law must be accurate (for law, use majority-rule US law and say so in the explanation if a rule varies).
-- Match the format's structure: passage-based questions share a passage in one set; stand-alone questions each get their own set with passage null.
-- Difficulty is on a 1-10 scale; hit the requested level consistently.`,
-    messages: [{
-      role: "user",
-      content: `${formatBlock}${profileBlock}
-${topic ? `Focus topic: ${topic}\n` : ""}Difficulty: ${d}/10 (${LEVELS[d]}).
-Write exactly ${n} questions in total.`,
-    }],
-  });
-  const out = res.parsed_output;
-  if (!out) return Response.json({ error: "Could not generate questions. Try again." }, { status: 500 });
-  let usd = usageOf(REPORT_MODEL, res.usage, 0).usd;
-
-  // Quality check: a separate call solves every question WITHOUT the answer key and checks for a
-  // second defensible answer. Questions that fail either check are dropped before the student sees them.
-  const flat = out.sets.flatMap((set, si) => set.questions.map((q, qi) => ({ si, qi, set, q })));
-  const blind = flat.map((x, i) =>
-    `#${i}\n${x.set.passage ? `Passage:\n${x.set.passage}\n` : ""}Question: ${x.q.stem}\n${x.q.options ? x.q.options.map((o, k) => `${"ABCDEFGH"[k]}. ${o}`).join("\n") : "(free answer)"}`).join("\n\n");
-  const check = await client.messages.parse({
-    model: REPORT_MODEL,
-    max_tokens: 16000,
-    output_config: { effort: "medium", format: zodOutputFormat(Verdicts) },
-    system: "You are a strict exam reviewer. Solve each question yourself from scratch, then judge whether ANY other option could also be defended by a careful expert, or whether the wording is ambiguous or factually wrong.",
-    messages: [{ role: "user", content: `Solve and review each question.\n\n${blind}` }],
-  });
-  usd += usageOf(REPORT_MODEL, check.usage, 0).usd;
-  const verdicts = check.parsed_output?.verdicts ?? [];
-  const keep = new Set<number>();
-  const rejected: { stem: string; reason: string }[] = [];
-  flat.forEach((x, i) => {
-    const v = verdicts.find((v) => v.index === i);
-    const solvedMatches = v && norm(v.answer) === norm(x.q.answer);
-    if (v && solvedMatches && !v.ambiguous) keep.add(i);
-    else rejected.push({
-      stem: x.q.stem.slice(0, 140),
-      reason: !v ? "Reviewer gave no verdict." : !solvedMatches ? `Blind solve chose "${v.answer}", key says "${x.q.answer}".` : `Ambiguous: ${v.reason}`,
-    });
-  });
-  const sets = out.sets
-    .map((set, si) => ({ ...set, questions: set.questions.filter((_, qi) => keep.has(flat.findIndex((x) => x.si === si && x.qi === qi))) }))
-    .filter((set) => set.questions.length > 0);
-  if (!sets.length) return Response.json({ error: "Every question failed the quality check, so none were shown. Try again or lower the difficulty.", rejected }, { status: 422 });
-  return Response.json({
-    sets, checked: flat.length, passed: keep.size, rejected,
-    usage: { usd, ms: Date.now() - t0 },
-  });
+Shape:
+{
+  "questions": [
+    {
+      "skill": "one skill name from the profile",
+      "trap": "one trap name from the profile",
+      "difficulty": 5,
+      "passage": "optional short passage or data set, or omit",
+      "stem": "the question",
+      "options": ["...", "...", "...", "..."],
+      "answerIndex": 0,
+      "explanation": "1 to 2 sentences that show why the key is right",
+      "trapNote": "one sentence that names what the most tempting wrong choice does"
+    }
+  ]
 }
 
-const Verdicts = z.object({
-  verdicts: z.array(z.object({
-    index: z.number(),
-    answer: z.string().describe("Exact text of the option you chose, or your value for a free answer"),
-    ambiguous: z.boolean().describe("true if another option is also defensible, the wording is unclear, or the question has a factual error"),
-    reason: z.string().describe("One short sentence"),
-  })),
-});
-const norm = (s: string) => s.trim().toLowerCase().replace(/\s+/g, " ").replace(/[.]$/, "");
+Rules:
+- Write new questions. Never copy a real exam question or the user's examples.
+- Match the profile exactly: same number of choices, same stem style, same skills, same trap types.
+- Exactly one choice is correct. Every wrong choice must be clearly wrong to an expert.
+- No "all of the above", "none of the above" or "both A and B".
+- Do not signal the key by length, detail or position. Vary answerIndex across questions.
+- Difficulty is 1 to 10. 1 is one easy step. 5 is on level for this exam. 10 is the hardest item a strong student could meet.
+- Use plain words. Keep each stem short enough to read once.
+- Do not say "as an AI" and do not add commentary outside the JSON.`;
+
+const BLIND_SYSTEM = `You are a careful exam taker. You get questions with no answer key. Solve each one yourself.
+
+Return JSON only:
+{"solutions":[{"id":"the question id","choice":0,"confidence":"high"}]}
+
+Rules:
+- choice is the 0-based index of the best option.
+- Use only the passage, stem and options you are given.
+- Do not explain. Give one line per question.`;
+
+const AMBIGUITY_SYSTEM = `You check exam questions for a second defensible answer. The answer key is given.
+
+Return JSON only:
+{"reviews":[{"id":"the question id","secondDefensible":null,"reason":""}]}
+
+Rules:
+- secondDefensible is a 0-based option index, or null when the key is the only defensible answer.
+- Set it only when a careful expert could defend that other choice with a strong argument.
+- A choice is not defensible just because it is related, incomplete or badly worded.
+- When in doubt, return null. Do not name the key itself.
+- reason is one short line. Leave it empty when secondDefensible is null.`;
+
+type RawQuestion = {
+  skill?: unknown;
+  trap?: unknown;
+  difficulty?: unknown;
+  passage?: unknown;
+  stem?: unknown;
+  options?: unknown;
+  answerIndex?: unknown;
+  explanation?: unknown;
+  trapNote?: unknown;
+};
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
+}
+
+function pick(value: unknown, allowed: string[], index: number): string {
+  if (typeof value === "string") {
+    const found = allowed.find((name) => name.toLowerCase() === value.trim().toLowerCase());
+    if (found) return found;
+  }
+  return allowed[index % allowed.length];
+}
+
+function normalizeQuestions(
+  raw: RawQuestion[],
+  profile: FormatProfile,
+  difficulty: number,
+): Question[] {
+  const skillNames = profile.skills.map((skill) => skill.name);
+  const trapNames = profile.traps.map((trap) => trap.name);
+  const stamp = Date.now().toString(36);
+  const questions: Question[] = [];
+
+  raw.forEach((item, index) => {
+    const stem = typeof item.stem === "string" ? item.stem.trim() : "";
+    const options = Array.isArray(item.options)
+      ? item.options
+          .filter((option): option is string => typeof option === "string")
+          .map((option) => option.trim())
+          .filter(Boolean)
+          .slice(0, profile.optionsPerQuestion)
+      : [];
+    const answerIndex = Number(item.answerIndex);
+    if (stem.length < 8) return;
+    if (options.length < 2) return;
+    if (!Number.isInteger(answerIndex) || answerIndex < 0 || answerIndex >= options.length) return;
+
+    const passage = typeof item.passage === "string" ? item.passage.trim() : "";
+    questions.push({
+      id: `q${stamp}-${index}`,
+      skill: pick(item.skill, skillNames, index),
+      trap: pick(item.trap, trapNames, index),
+      difficulty: clamp(Math.round(Number(item.difficulty) || difficulty), 1, 10),
+      passage: passage ? passage.slice(0, 1200) : undefined,
+      stem: stem.slice(0, 1200),
+      options,
+      answerIndex,
+      explanation:
+        typeof item.explanation === "string" ? item.explanation.trim().slice(0, 600) : "",
+      trapNote: typeof item.trapNote === "string" ? item.trapNote.trim().slice(0, 400) : "",
+    });
+  });
+
+  return questions;
+}
+
+function offlineAnswer(
+  count: number,
+  difficulty: number,
+  started: number,
+  topics: string[],
+  exclude: Set<string>,
+): PracticeResponse {
+  const questions = [...SAMPLE_QUESTIONS]
+    .filter((question) => !exclude.has(question.id))
+    .sort(
+      (a, b) => Math.abs(a.difficulty - difficulty) - Math.abs(b.difficulty - difficulty),
+    )
+    .slice(0, count);
+  const stats: QualityStats = {
+    generated: questions.length,
+    solvedBlind: 0,
+    ambiguous: 0,
+    wrongKey: 0,
+    passed: questions.length,
+    thrownOut: 0,
+  };
+  return {
+    questions,
+    stats,
+    checked: false,
+    offline: true,
+    notice: topics.length
+      ? `No API key is set, so this is a built-in sample set in SAT style. It does not use your topics (${topics.join(
+          ", ",
+        )}). Add an API key to write questions on them.`
+      : "No API key is set, so this is a built-in sample set in SAT style. Its answers were written by hand. The live check is off.",
+    costUsd: 0,
+    ms: Date.now() - started,
+    models: [],
+  };
+}
+
+export async function POST(request: Request) {
+  const started = Date.now();
+  let body: {
+    profile?: unknown;
+    mode?: unknown;
+    count?: unknown;
+    difficulty?: unknown;
+    topics?: unknown;
+    exclude?: unknown;
+  };
+  try {
+    body = await request.json();
+  } catch {
+    return NextResponse.json({ error: "Could not read the request." }, { status: 400 });
+  }
+
+  const profile = sanitizeProfile(body.profile);
+  const count = clamp(Math.round(Number(body.count) || 5), 1, 10);
+  const difficulty = clamp(Math.round(Number(body.difficulty) || 5), 1, 10);
+  const mode = body.mode === "drill" ? "drill" : "test";
+  const topics: string[] = [];
+  if (Array.isArray(body.topics)) {
+    const seen = new Set<string>();
+    for (const item of body.topics) {
+      if (typeof item !== "string") continue;
+      const topic = item.trim().replace(/\s+/g, " ").slice(0, 40);
+      if (!topic || seen.has(topic.toLowerCase())) continue;
+      seen.add(topic.toLowerCase());
+      topics.push(topic);
+      if (topics.length >= 6) break;
+    }
+  }
+
+  const exclude = new Set<string>();
+  if (Array.isArray(body.exclude)) {
+    for (const item of body.exclude) {
+      if (typeof item !== "string") continue;
+      exclude.add(item);
+      if (exclude.size >= 60) break;
+    }
+  }
+
+  if (!hasKey()) {
+    return NextResponse.json(offlineAnswer(count, difficulty, started, topics, exclude));
+  }
+
+  const usages: Usage[] = [];
+  const notices: string[] = [];
+  const ask = clamp(count, 1, 10);
+
+  try {
+    const generator = await callClaude({
+      model: MODELS.generate,
+      system: GENERATOR_SYSTEM,
+      user: `Format profile:\n${profileForPrompt(profile)}\n\n${
+        topics.length
+          ? `Center every question on these topics: ${topics.join(
+              ", ",
+            )}. Use the profile's skills and traps to shape the questions.\n\n`
+          : ""
+      }Write ${ask} original questions for a ${mode === "drill" ? "short drill" : "practice test"}. Target difficulty: ${difficulty} of 10.\n\n${
+        mode === "drill"
+          ? "Use one skill per question. Keep stems short and single-step in wording."
+          : "Mix the skills. Keep a steady difficulty across the set."
+      }\n\nReturn the JSON object.`,
+      maxTokens: 4000,
+      cache: true,
+    });
+    usages.push(generator.usage);
+
+    const parsed = parseJson<{ questions?: RawQuestion[] }>(generator.text);
+    const generated = normalizeQuestions(parsed.questions ?? [], profile, difficulty);
+    if (!generated.length) throw new Error("The model returned no usable questions.");
+
+    let questions = generated;
+    let checked = true;
+    let blindParsed = false;
+    let ambiguousParsed = false;
+    const blindChoices = new Map<string, number>();
+    const secondAnswers = new Map<string, number>();
+
+    const blindInput = JSON.stringify({
+      questions: questions.map((question) => ({
+        id: question.id,
+        passage: question.passage ?? null,
+        stem: question.stem,
+        options: question.options,
+      })),
+    });
+
+    try {
+      const blind = await callClaude({
+        model: MODELS.check,
+        system: BLIND_SYSTEM,
+        user: blindInput,
+        maxTokens: 1500,
+      });
+      usages.push(blind.usage);
+      const solutions = parseJson<{ solutions?: { id?: unknown; choice?: unknown }[] }>(blind.text)
+        .solutions;
+      if (!Array.isArray(solutions)) throw new Error("No solutions in the reply.");
+      for (const item of solutions) {
+        const id = typeof item.id === "string" ? item.id : "";
+        const choice = Number(item.choice);
+        if (id && Number.isInteger(choice)) blindChoices.set(id, choice);
+      }
+      blindParsed = blindChoices.size > 0;
+      if (!blindParsed) throw new Error("No solutions in the reply.");
+    } catch (error) {
+      checked = false;
+      notices.push(
+        `The blind solve did not finish (${error instanceof Error ? error.message : "unknown error"}). The questions below are not checked.`,
+      );
+    }
+
+    if (blindParsed) {
+      try {
+        const review = await callClaude({
+          model: MODELS.check,
+          system: AMBIGUITY_SYSTEM,
+          user: JSON.stringify({
+            questions: questions.map((question) => ({
+              id: question.id,
+              passage: question.passage ?? null,
+              stem: question.stem,
+              options: question.options,
+              key: question.answerIndex,
+            })),
+          }),
+          maxTokens: 2000,
+        });
+        usages.push(review.usage);
+        const reviews = parseJson<{
+          reviews?: { id?: unknown; secondDefensible?: unknown; reason?: unknown }[];
+        }>(review.text).reviews;
+        if (!Array.isArray(reviews)) throw new Error("No reviews in the reply.");
+        for (const item of reviews) {
+          const id = typeof item.id === "string" ? item.id : "";
+          const second =
+            item.secondDefensible === null || item.secondDefensible === undefined
+              ? null
+              : Number(item.secondDefensible);
+          if (id && second !== null && Number.isInteger(second)) secondAnswers.set(id, second);
+        }
+        ambiguousParsed = true;
+      } catch (error) {
+        checked = false;
+        notices.push(
+          `The ambiguity check did not finish (${error instanceof Error ? error.message : "unknown error"}). The blind solve ran, but the questions are not fully checked.`,
+        );
+      }
+    }
+
+    let wrongKey = 0;
+    let ambiguous = 0;
+    if (blindParsed) {
+      questions = generated.filter((question) => {
+        const blindChoice = blindChoices.get(question.id);
+        const second = secondAnswers.get(question.id);
+        const badKey = blindChoice !== undefined && blindChoice !== question.answerIndex;
+        const badAmbiguity =
+          ambiguousParsed &&
+          second !== undefined &&
+          second !== null &&
+          second !== question.answerIndex;
+        if (badKey) wrongKey += 1;
+        if (badAmbiguity) ambiguous += 1;
+        return !badKey && !badAmbiguity;
+      });
+      if (blindChoices.size < generated.length) {
+        notices.push(
+          "The blind solver skipped at least one question, so only the questions it solved were checked.",
+        );
+      }
+    }
+
+    const stats: QualityStats = {
+      generated: generated.length,
+      solvedBlind: blindParsed ? blindChoices.size : 0,
+      ambiguous,
+      wrongKey,
+      passed: questions.length,
+      thrownOut: generated.length - questions.length,
+    };
+
+    const costUsd = totalCost(usages);
+    if (!questions.length) {
+      return NextResponse.json({
+        error:
+          "Every question failed the check. This can happen at high difficulty. Try again or lower the difficulty.",
+        stats,
+        costUsd,
+        ms: Date.now() - started,
+      });
+    }
+
+    const response: PracticeResponse = {
+      questions,
+      stats,
+      checked,
+      offline: false,
+      notice: notices.length ? notices.join(" ") : undefined,
+      costUsd,
+      ms: Date.now() - started,
+      models: [...new Set(usages.map((usage) => usage.model))],
+    };
+    return NextResponse.json(response);
+  } catch (error) {
+    return NextResponse.json(
+      {
+        error: `The question writer failed: ${error instanceof Error ? error.message : "unknown error"}`,
+        costUsd: totalCost(usages),
+        ms: Date.now() - started,
+      },
+      { status: 502 },
+    );
+  }
+}

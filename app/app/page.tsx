@@ -1,162 +1,128 @@
-"use client";
-import { useEffect, useState } from "react";
-import { pickCard } from "../lib/fallback-deck";
+import Link from "next/link";
+import { StatsStrip, TopBar } from "./chrome";
+import { StudyIcon } from "./study-icons";
+import { Typewriter } from "./typewriter";
 
-type Q = { type: "mcq" | "short" | "apply"; prompt: string; options: string[] | null; answer: string; hint: string };
-type Lesson = { title: string; explanation: string; svg: string | null; question: Q };
-type Stats = Record<string, { right: number; total: number }>;
+const STEPS = [
+  {
+    number: "01",
+    title: "Paste a format",
+    body: "Two or three questions from any test, or start from SAT, ACT, MCAT or a classroom quiz.",
+    tint: "var(--accent-primary)",
+  },
+  {
+    number: "02",
+    title: "Read the profile",
+    body: "Stem style, skills and the traps the wrong answers use. Edit any of it before you practice.",
+    tint: "var(--accent-seasonal)",
+  },
+  {
+    number: "03",
+    title: "Practice, checked",
+    body: "A second AI solves each new question blind, then looks for a second defensible answer.",
+    tint: "var(--toy-mint)",
+  },
+];
 
-const GOAL = 6; // micro-lessons per session
-
-export default function Learn() {
-  const [topic, setTopic] = useState("");
-  const [drawings, setDrawings] = useState(true);
-  const [started, setStarted] = useState(false);
-  const [difficulty, setDifficulty] = useState(1);
-  const [streak, setStreak] = useState(0);
-  const [stats, setStats] = useState<Stats>({});
-  const [covered, setCovered] = useState<string[]>([]);
-  const [lesson, setLesson] = useState<Lesson | null>(null);
-  const [answer, setAnswer] = useState("");
-  const [result, setResult] = useState<{ correct: boolean; feedback: string } | null>(null);
-  const [showHint, setShowHint] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [done, setDone] = useState(false);
-  const [notes, setNotes] = useState("");
-  const [offline, setOffline] = useState(false);
-  const [seenNotice, setSeenNotice] = useState(true);
-  useEffect(() => { setSeenNotice(localStorage.getItem("tb-notice") === "1"); }, []);
-  const [spend, setSpend] = useState({ usd: 0, calls: 0, ms: 0 });
-  // Accuracy per question type persists across sessions so steering has real data.
-  useEffect(() => { const s = localStorage.getItem("tb-stats"); if (s) setStats(JSON.parse(s)); }, []);
-  useEffect(() => { if (Object.keys(stats).length) localStorage.setItem("tb-stats", JSON.stringify(stats)); }, [stats]);
-  const track = (u?: { usd: number; ms: number }) => u && setSpend((p) => ({ usd: p.usd + u.usd, calls: p.calls + 1, ms: p.ms + u.ms }));
-
-  async function load(diff: number, struggled?: string, done: string[] = covered, off: boolean = offline) {
-    setBusy(true); setLesson(null); setResult(null); setAnswer(""); setShowHint(false);
-    try {
-      if (off) throw new Error("offline");
-      const r = await fetch("/api/lesson", {
-        method: "POST",
-        body: JSON.stringify({ topic, notes, difficulty: diff, drawings, covered: done, stats, struggled }),
-      });
-      if (!r.ok) throw new Error(String(r.status));
-      const l = await r.json(); track(l.usage); setLesson(l);
-    } catch {
-      // AI unreachable: keep the same adaptive rules running on the built-in deck.
-      setOffline(true);
-      const c = pickCard(diff, done, struggled);
-      if (c) setLesson(c); else setDone(true);
-    }
-    setBusy(false);
-  }
-
-  async function check(choice?: string) {
-    if (!lesson) return;
-    const given = choice ?? answer;
-    setBusy(true);
-    let res: { correct: boolean; feedback: string };
-    if (lesson.question.type === "mcq") {
-      const ok = given === lesson.question.answer;
-      res = { correct: ok, feedback: ok ? "Nice — exactly right." : `Not quite. The answer is “${lesson.question.answer}”.` };
-      setAnswer(given);
-    } else {
-      try {
-        if (offline) throw new Error("offline");
-        const r = await fetch("/api/grade", { method: "POST", body: JSON.stringify({ prompt: lesson.question.prompt, answer: lesson.question.answer, response: given }) });
-        if (!r.ok) throw new Error(String(r.status));
-        res = await r.json(); track((res as any).usage);
-      } catch {
-        const key = lesson.question.answer.toLowerCase().split(/\W+/).filter((w) => w.length > 3);
-        const ok = key.some((w) => given.toLowerCase().includes(w));
-        res = { correct: ok, feedback: ok ? "Looks right." : `Model answer: ${lesson.question.answer}` };
-      }
-    }
-    const t = lesson.question.type;
-    setStats((s) => ({ ...s, [t]: { right: (s[t]?.right ?? 0) + (res.correct ? 1 : 0), total: (s[t]?.total ?? 0) + 1 } }));
-    setResult(res); setBusy(false);
-  }
-
-  function next() {
-    if (!lesson || !result) return;
-    let diff = difficulty, st = streak, struggled: string | undefined, newCovered = covered;
-    if (result.correct) {
-      newCovered = [...covered, lesson.title]; setCovered(newCovered);
-      st += 1;
-      if (st >= 2 && diff < 5) { diff += 1; st = 0; } // two in a row → harder
-    } else {
-      st = 0; diff = Math.max(1, diff - 1); struggled = lesson.title; // wrong → easier, re-teach
-    }
-    setDifficulty(diff); setStreak(st);
-    if (result.correct && newCovered.length >= GOAL) { setDone(true); return; }
-    load(diff, struggled, newCovered);
-  }
-
-  if (!started) return (
-    <main>
-      <h1>Sketchy</h1>
-      <p className="sub">Paste your notes. Learn them as 30-second sketch lessons that get harder when you're cruising and simpler when you slip.</p>
-      {!seenNotice && <div className="card" role="note">
-        <b>What Sketchy stores:</b> nothing on our servers. Your progress stays in this browser only. Your topic and pasted notes are sent to Anthropic's Claude AI to make your cards; don't paste anything private.
-        <div style={{ marginTop: 8 }}><button onClick={() => { localStorage.setItem("tb-notice", "1"); setSeenNotice(true); }}>Got it</button></div>
-      </div>}
-      <input placeholder="Topic, e.g. AP Bio: cellular respiration" value={topic} onChange={(e) => setTopic(e.target.value)} />
-      <textarea rows={5} placeholder="(Optional) paste your class notes or slide text" value={notes} onChange={(e) => setNotes(e.target.value)} />
-      <label style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 16 }}>
-        <input type="checkbox" style={{ width: "auto", margin: 0 }} checked={drawings} onChange={(e) => setDrawings(e.target.checked)} />
-        Teach me with drawings
-      </label>
-      <div className="row">
-        <button disabled={!topic.trim()} onClick={() => { setStarted(true); load(1); }}>Start learning</button>
-        <button className="ghost" onClick={() => { setTopic("AP Bio: cellular respiration"); setOffline(true); setStarted(true); load(1, undefined, [], true); }}>Try offline demo</button>
-        <button className="ghost" onClick={() => { localStorage.clear(); location.reload(); }}>Reset my data</button>
-      </div>
-    </main>
-  );
-
-  if (done) return (
-    <main>
-      <div className="card">
-        <h2>🎉 You learned {covered.length} ideas about {topic}</h2>
-        <ul>{covered.map((c, i) => <li key={i}>{c}</li>)}</ul>
-        <p>Reached level <b>{difficulty}/5</b>. Now lock it in — explain it to a confused classmate.</p>
-        <button onClick={() => (location.href = `/teach?topic=${encodeURIComponent(topic)}`)}>Teach it back →</button>
-      </div>
-    </main>
-  );
-
+export default function Home() {
   return (
-    <main>
-      <div className="progress"><div style={{ width: `${(covered.length / GOAL) * 100}%` }} /></div>
-      <p className="sub">{topic} · Level {difficulty}/5 · {covered.length}/{GOAL} learned{offline ? " · offline deck" : ""}</p>
-      {busy && !lesson && <div className="card">Preparing your next idea…</div>}
-      {lesson && <div className="card">
-        <h2 style={{ marginTop: 0 }}>{lesson.title}</h2>
-        {lesson.svg && <img className="drawing" alt={`Sketch: ${lesson.title}`} src={`data:image/svg+xml;utf8,${encodeURIComponent(lesson.svg)}`} />}
-        <p style={{ fontSize: 18, lineHeight: 1.5 }}>{lesson.explanation}</p>
-        <hr />
-        <p><b>{lesson.question.prompt}</b></p>
-        {lesson.question.type === "mcq" && lesson.question.options ? (
-          <div className="opts">{lesson.question.options.map((o) => (
-            <button key={o} className={`ghost ${result && o === lesson.question.answer ? "right" : ""} ${result && o === answer && !result.correct ? "wrong" : ""}`}
-              disabled={!!result || busy} onClick={() => check(o)}>{o}</button>
-          ))}</div>
-        ) : (
-          <textarea rows={3} placeholder="Your answer…" value={answer} disabled={!!result} onChange={(e) => setAnswer(e.target.value)} />
-        )}
-        {!result && <div className="row">
-          {lesson.question.type !== "mcq" && <button disabled={busy || !answer.trim()} onClick={() => check()}>Check</button>}
-          <button className="ghost" onClick={() => setShowHint(true)}>Hint</button>
-        </div>}
-        {showHint && !result && <p className="sub">💡 {lesson.question.hint}</p>}
-        {result && <>
-          <p className={result.correct ? "ok" : "bad"}><b>{result.correct ? "✓ " : "✗ "}</b>{result.feedback}</p>
-          <button onClick={next}>{result.correct ? "Next idea →" : "Explain it another way →"}</button>
-        </>}
-      </div>}
-      <p className="sub" style={{ marginTop: 16, fontSize: 12 }}>
-        {spend.calls} AI calls · ${spend.usd.toFixed(4)} · avg {spend.calls ? Math.round(spend.ms / spend.calls) : 0} ms
-      </p>
-    </main>
+    <div className="flex flex-1 flex-col">
+      <TopBar active="home" />
+
+      <main className="page-in mx-auto flex w-full max-w-6xl flex-1 flex-col px-3 pb-16 pt-8 sm:px-6 sm:pt-14">
+        <div className="grid gap-8 lg:grid-cols-[1.15fr_0.85fr] lg:items-center">
+          <section className="load-in">
+            <span className="pill pill-season">A cozy place to practice</span>
+            <h1 className="mt-4 max-w-xl font-display text-[clamp(2.4rem,6vw,4.2rem)] leading-[0.96]">
+              <Typewriter
+                segments={[
+                  { text: "Practice the test you " },
+                  { text: "actually", highlight: true },
+                  { text: " have to take." },
+                ]}
+              />
+            </h1>
+            <p className="mt-4 max-w-lg text-[0.95rem] leading-[1.65] text-muted">
+              Pasted questions in any format become new practice questions at the difficulty you
+              choose. Every one is solved blind by a second AI, then checked for a second
+              defensible answer before it reaches you.
+            </p>
+
+            <div className="mt-6 flex flex-wrap items-center gap-3">
+              <Link href="/practice" className="btn btn-primary">
+                Start a test
+                <span className="btn-arrow">→</span>
+              </Link>
+              <a href="#how" className="btn">
+                How it works
+              </a>
+            </div>
+
+            <div className="mt-6 flex flex-wrap gap-2">
+              <span className="pill">SAT</span>
+              <span className="pill">ACT</span>
+              <span className="pill">MCAT</span>
+              <span className="pill">Classroom quiz</span>
+            </div>
+          </section>
+
+          <section className="load-in [animation-delay:80ms]">
+            <div className="panel p-3 sm:p-4">
+              <StudyIcon
+                kind="study"
+                tone={2}
+                className="w-full"
+                label="An open book, glasses and a calculator"
+              />
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 px-1 pb-1">
+                <div>
+                  <p className="font-display text-lg font-bold leading-tight">Study kit</p>
+                  <p className="text-xs font-semibold text-muted">Books, glasses, a calculator.</p>
+                </div>
+                <div className="flex gap-1.5">
+                  <span className="pill pill-honey">Focus</span>
+                  <span className="pill">Beans</span>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <div className="load-in mt-8 [animation-delay:140ms]">
+          <StatsStrip />
+        </div>
+
+        <section id="how" className="mt-10 scroll-mt-28">
+          <div className="load-in flex flex-wrap items-end justify-between gap-2 [animation-delay:200ms]">
+            <h2 className="font-display text-2xl font-bold">How it works</h2>
+            <p className="text-xs font-semibold text-muted">Three steps, no setup stress.</p>
+          </div>
+          <div className="mt-3 grid gap-3 sm:grid-cols-3">
+          {STEPS.map((step, index) => (
+                          <article
+              key={step.number}
+              className="panel load-in p-4"
+              style={{ animationDelay: `${240 + index * 60}ms` }}
+            >
+              <div className="flex items-center gap-3">
+                <span
+                  className="flex h-9 w-9 shrink-0 rotate-[-3deg] items-center justify-center rounded-[6px] border-2 border-ink font-display text-sm font-black shadow-[2px_2px_0_var(--shadow-color)]"
+                  style={{ background: step.tint }}
+                >
+                  {step.number}
+                </span>
+                <h2 className="font-display text-[17px] font-bold leading-tight">{step.title}</h2>
+              </div>
+              <p className="mt-2.5 text-[0.85rem] leading-[1.6] text-muted">{step.body}</p>
+            </article>
+            ))}
+          </div>
+        </section>
+
+        <p className="load-in mt-auto max-w-md pt-10 text-xs font-semibold leading-[1.7] text-muted [animation-delay:440ms]">
+          Your pasted examples go to Anthropic&apos;s Claude. Nothing is stored on this server.
+        </p>
+      </main>
+    </div>
   );
 }
