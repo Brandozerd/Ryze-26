@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { usePill } from "../../lib/use-pill";
 import { DAILY_GOAL_MIN, addBeans, addFocusMinutes } from "@/lib/study-stats";
 import { PRESETS, type FormatProfile } from "@/lib/exam-formats";
 import { formatClock } from "@/lib/format";
@@ -35,24 +36,7 @@ const TAB_ITEMS: { id: TabId; label: string }[] = [
 ];
 
 function TabBar({ tab, onTab }: { tab: TabId; onTab: (next: TabId) => void }) {
-  const refs = useRef<Record<string, HTMLButtonElement | null>>({});
-  const [pill, setPill] = useState({ x: 0, y: 0, w: 0, h: 0 });
-
-  useEffect(() => {
-    const el = refs.current[tab];
-    if (!el) return;
-    setPill({ x: el.offsetLeft, y: el.offsetTop, w: el.offsetWidth, h: el.offsetHeight });
-  }, [tab]);
-
-  useEffect(() => {
-    const measure = () => {
-      const el = refs.current[tab];
-      if (!el) return;
-      setPill({ x: el.offsetLeft, y: el.offsetTop, w: el.offsetWidth, h: el.offsetHeight });
-    };
-    window.addEventListener("resize", measure);
-    return () => window.removeEventListener("resize", measure);
-  }, [tab]);
+  const { refs, pill } = usePill(tab);
 
   return (
     <div className="tabs" role="tablist" aria-label="Study sections">
@@ -393,6 +377,7 @@ export default function PracticePage() {
     setReported({});
     setQuizError(null);
     setError(null);
+    const token = requestToken.current;
     try {
       const data = await postJson<PracticeResponse>("/api/practice", {
         profile,
@@ -401,6 +386,7 @@ export default function PracticePage() {
         difficulty,
         topics: activeTopics,
       });
+      if (token !== requestToken.current) return; // the student started something else meanwhile
       setSession(data);
       setMode("test");
       setTimeLeft(0);
@@ -409,6 +395,7 @@ export default function PracticePage() {
       setPhase("test");
       window.scrollTo({ top: 0, behavior: "smooth" });
     } catch (caught) {
+      if (token !== requestToken.current) return;
       quizStarting.current = false;
       setQuizError(caught instanceof Error ? caught.message : "Could not write the quiz.");
       setQuizActive(false);
