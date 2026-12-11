@@ -359,7 +359,7 @@ export async function POST(request: Request) {
         stats,
         costUsd,
         ms: Date.now() - started,
-      });
+      }, { status: 422 });
     }
 
     const response: PracticeResponse = {
