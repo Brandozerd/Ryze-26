@@ -9,14 +9,3 @@ export function formatClock(seconds: number): string {
   const m = Math.floor(s / 60);
   return `${m}:${String(s % 60).padStart(2, "0")}`;
 }
-
-export function emptyStats(): {
-  generated: number;
-  solvedBlind: number;
-  ambiguous: number;
-  wrongKey: number;
-  passed: number;
-  thrownOut: number;
-} {
-  return { generated: 0, solvedBlind: 0, ambiguous: 0, wrongKey: 0, passed: 0, thrownOut: 0 };
-}

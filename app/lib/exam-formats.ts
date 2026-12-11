@@ -217,25 +217,6 @@ export function nearestPreset(text: string): FormatProfile {
   };
 }
 
-export function emptyProfile(): FormatProfile {
-  return {
-    name: "My format",
-    source: "custom",
-    summary: "A format profile you describe by hand.",
-    stemPattern: "",
-    optionsPerQuestion: 4,
-    secondsPerQuestion: 60,
-    skills: [{ name: "Main idea", description: "What the question really asks" }],
-    traps: [
-      {
-        name: "Looks-right keyword",
-        description: "Repeats a word from the stem but does not answer it.",
-      },
-    ],
-    notes: [],
-  };
-}
-
 function cleanList<T extends { name: string; description?: string }>(
   value: unknown,
   fallback: T[],
