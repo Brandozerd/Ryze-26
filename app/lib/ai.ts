@@ -23,8 +23,15 @@ const PRICE: Record<string, { input: number; output: number; cacheRead: number; 
   "claude-haiku-5-5": { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125 },
 };
 
+// Defaults per provider (override with MODEL_GENERATE / MODEL_CHECK). NVIDIA retired
+// gpt-oss-120b on its free API in Sept 2026; these two were live and tested on Dec 15, 2026.
 export const MODELS =
-  PROVIDER !== "anthropic"
+  PROVIDER === "nvidia"
+    ? {
+        generate: process.env.MODEL_GENERATE ?? "z-ai/glm-5.3-flash",
+        check: process.env.MODEL_CHECK ?? "nvidia/nemotron-3.5-lightning-30b-a3b",
+      }
+    : PROVIDER === "groq"
     ? {
         generate: process.env.MODEL_GENERATE ?? "openai/gpt-oss-120b",
         check: process.env.MODEL_CHECK ?? "openai/gpt-oss-120b",
