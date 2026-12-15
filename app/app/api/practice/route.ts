@@ -31,6 +31,7 @@ Rules:
 - Do not signal the key by length, detail or position. Vary answerIndex across questions.
 - Difficulty is 1 to 10. 1 is one easy step. 5 is on level for this exam. 10 is the hardest item a strong student could meet.
 - Use plain words. Keep each stem short enough to read once.
+- Write every math expression in LaTeX inside \\( and \\), for example \\(3x^2 - 5x + 2\\) or \\(\\int_{2}^{5} (4x - 3)\\,dx\\). This applies to the stem, the choices, the passage and the explanation. Write money as plain text, like $25, never in LaTeX.
 - Do not say "as an AI" and do not add commentary outside the JSON.`;
 
 const BLIND_SYSTEM = `You are a careful exam taker. You get questions with no answer key. Solve each one yourself.
