@@ -136,7 +136,7 @@ async function callOpenStyle(provider: OpenProvider, options: {
   if (!key) throw new Error(`No ${cfg.keyEnv} is set.`);
 
   const started = Date.now();
-  const res = await fetch(cfg.url, {
+  const send = () => fetch(cfg.url, {
     method: "POST",
     headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
     body: JSON.stringify({
@@ -155,6 +155,15 @@ async function callOpenStyle(provider: OpenProvider, options: {
     }),
   });
 
+  // Free tiers rate-limit hard (Groq: about 8,000 tokens a minute). On 429, wait as long as the
+  // provider asks (capped) and try again, up to twice, instead of failing the request.
+  let res = await send();
+  for (let attempt = 0; res.status === 429 && attempt < 2; attempt += 1) {
+    const hint = (await res.text()).match(/try again in ([0-9.]+)\s*(ms|s)/i);
+    const waitMs = hint ? Number(hint[1]) * (hint[2].toLowerCase() === "ms" ? 1 : 1000) : 5000;
+    await new Promise((resolve) => setTimeout(resolve, Math.min(waitMs + 400, 15000)));
+    res = await send();
+  }
   if (!res.ok) {
     const body = await res.text();
     throw new Error(`${cfg.label} returned ${res.status}: ${body.slice(0, 240)}`);
@@ -182,6 +191,35 @@ export function totalCost(usages: Usage[]): number {
   return usages.reduce((sum, usage) => sum + usage.costUsd, 0);
 }
 
+// Models write LaTeX (\\frac, \\theta, \\(...\\)) inside JSON strings with single backslashes.
+// JSON reads "\\f", "\\t", "\\n", "\\b", "\\r" as control characters and rejects "\\(", so
+// those backslashes are doubled before parsing: always for characters JSON can't escape, and
+// for \\b \\f \\n \\r \\t only when they start a known LaTeX command.
+const LATEX_WORD =
+  /^(?:frac|dfrac|tfrac|text|textbf|times|theta|tan|tau|to|top|triangle|nabla|neq|ne|nu|neg|not|beta|bar|binom|boxed|bigl|bigr|big|rho|right|rangle|rm|rfloor|rceil|forall|phi)(?![a-z])/;
+function escapeLatex(json: string): string {
+  let out = "";
+  for (let i = 0; i < json.length; i += 1) {
+    const ch = json[i];
+    if (ch !== "\\") {
+      out += ch;
+      continue;
+    }
+    const next = json[i + 1] ?? "";
+    const unicode = next === "u" && /^u[0-9a-fA-F]{4}/.test(json.slice(i + 1));
+    if (next === "\\" || next === '"' || next === "/" || unicode) {
+      out += ch + next; // already a valid escape: keep the pair as is
+      i += 1;
+    } else if ("bfnrt".includes(next) && next !== "" && !LATEX_WORD.test(json.slice(i + 1))) {
+      out += ch + next; // a real \\n, \\t, ... control escape
+      i += 1;
+    } else {
+      out += "\\\\"; // a LaTeX backslash: double it so JSON keeps it
+    }
+  }
+  return out;
+}
+
 /** Reads JSON even when the model wraps it in prose or code fences. */
 export function parseJson<T>(text: string): T {
   const cleaned = text.replace(/```(?:json)?/gi, "").trim();
@@ -196,5 +234,5 @@ export function parseJson<T>(text: string): T {
     : arrayStart !== -1 && arrayEnd > arrayStart
       ? cleaned.slice(arrayStart, arrayEnd + 1)
       : cleaned;
-  return JSON.parse(slice) as T;
+  return JSON.parse(escapeLatex(slice)) as T;
 }
