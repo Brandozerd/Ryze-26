@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { StatsStrip, TopBar } from "./chrome";
 import { StudyIcon } from "./study-icons";
-import { PROVIDER } from "@/lib/ai";
+import { PROVIDER_LABEL } from "@/lib/ai";
 import { Typewriter } from "./typewriter";
 
 const STEPS = [
@@ -121,7 +121,7 @@ export default function Home() {
         </section>
 
         <p className="load-in mt-auto max-w-md pt-10 text-xs font-semibold leading-[1.7] text-muted [animation-delay:440ms]">
-          Your pasted examples go to {PROVIDER === "groq" ? "Groq (free AI mode)" : "Anthropic\u2019s Claude"}. Nothing is stored on this server.
+          Your pasted examples go to {PROVIDER_LABEL}. Nothing is stored on this server.
         </p>
       </main>
     </div>

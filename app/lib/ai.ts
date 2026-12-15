@@ -1,10 +1,19 @@
 import type { Usage } from "./types";
 
 const API = "https://api.anthropic.com/v1/messages";
-const GROQ_API = "https://api.groq.com/openai/v1/chat/completions";
 
-// "anthropic" (default) or "groq" (free tier, OpenAI-style API). Set AI_PROVIDER to switch.
-export const PROVIDER = process.env.AI_PROVIDER === "groq" ? "groq" : "anthropic";
+// Free providers with OpenAI-style APIs. Set AI_PROVIDER to "groq" or "nvidia" to use one;
+// anything else (or nothing) uses Anthropic's Claude.
+const OPEN_PROVIDERS = {
+  groq: { label: "Groq", url: "https://api.groq.com/openai/v1/chat/completions", keyEnv: "GROQ_API_KEY", reasoningEffort: true },
+  nvidia: { label: "NVIDIA", url: "https://integrate.api.nvidia.com/v1/chat/completions", keyEnv: "NVIDIA_API_KEY", reasoningEffort: false },
+} as const;
+type OpenProvider = keyof typeof OPEN_PROVIDERS;
+
+const chosen = process.env.AI_PROVIDER;
+export const PROVIDER: "anthropic" | OpenProvider =
+  chosen === "groq" || chosen === "nvidia" ? chosen : "anthropic";
+export const PROVIDER_LABEL = PROVIDER === "anthropic" ? "Anthropic\u2019s Claude" : `${OPEN_PROVIDERS[PROVIDER].label} (free AI mode)`;
 
 // US dollars per million tokens.
 const PRICE: Record<string, { input: number; output: number; cacheRead: number; cacheWrite: number }> = {
@@ -15,7 +24,7 @@ const PRICE: Record<string, { input: number; output: number; cacheRead: number; 
 };
 
 export const MODELS =
-  PROVIDER === "groq"
+  PROVIDER !== "anthropic"
     ? {
         generate: process.env.MODEL_GENERATE ?? "openai/gpt-oss-120b",
         check: process.env.MODEL_CHECK ?? "openai/gpt-oss-120b",
@@ -26,7 +35,9 @@ export const MODELS =
       };
 
 export function hasKey(): boolean {
-  return Boolean(PROVIDER === "groq" ? process.env.GROQ_API_KEY : process.env.ANTHROPIC_API_KEY);
+  return Boolean(
+    PROVIDER === "anthropic" ? process.env.ANTHROPIC_API_KEY : process.env[OPEN_PROVIDERS[PROVIDER].keyEnv],
+  );
 }
 
 type Block = { type: string; text?: string };
@@ -38,7 +49,7 @@ export async function callClaude(options: {
   maxTokens?: number;
   cache?: boolean;
 }): Promise<{ text: string; usage: Usage }> {
-  if (PROVIDER === "groq") return callGroq(options);
+  if (PROVIDER !== "anthropic") return callOpenStyle(PROVIDER, options);
   const key = process.env.ANTHROPIC_API_KEY;
   if (!key) throw new Error("No ANTHROPIC_API_KEY is set.");
 
@@ -106,25 +117,26 @@ export async function callClaude(options: {
   };
 }
 
-// Groq's free tier, through its OpenAI-compatible endpoint. Cost is reported as 0.
-async function callGroq(options: {
+// Free tiers (Groq, NVIDIA) through their OpenAI-compatible endpoints. Cost is reported as 0.
+async function callOpenStyle(provider: OpenProvider, options: {
   model: string;
   system: string;
   user: string;
   maxTokens?: number;
 }): Promise<{ text: string; usage: Usage }> {
-  const key = process.env.GROQ_API_KEY;
-  if (!key) throw new Error("No GROQ_API_KEY is set.");
+  const cfg = OPEN_PROVIDERS[provider];
+  const key = process.env[cfg.keyEnv];
+  if (!key) throw new Error(`No ${cfg.keyEnv} is set.`);
 
   const started = Date.now();
-  const res = await fetch(GROQ_API, {
+  const res = await fetch(cfg.url, {
     method: "POST",
     headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
     body: JSON.stringify({
       model: options.model,
       // gpt-oss models spend tokens reasoning first, so give them extra room.
       max_completion_tokens: (options.maxTokens ?? 2048) * 2,
-      ...(options.model.includes("gpt-oss") ? { reasoning_effort: "low" } : {}),
+      ...(cfg.reasoningEffort && options.model.includes("gpt-oss") ? { reasoning_effort: "low" } : {}),
       messages: [
         { role: "system", content: options.system },
         { role: "user", content: options.user },
@@ -134,7 +146,7 @@ async function callGroq(options: {
 
   if (!res.ok) {
     const body = await res.text();
-    throw new Error(`Groq returned ${res.status}: ${body.slice(0, 240)}`);
+    throw new Error(`${cfg.label} returned ${res.status}: ${body.slice(0, 240)}`);
   }
 
   const data = (await res.json()) as {
