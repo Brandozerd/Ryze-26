@@ -1,20 +1,32 @@
 import type { Usage } from "./types";
 
 const API = "https://api.anthropic.com/v1/messages";
+const GROQ_API = "https://api.groq.com/openai/v1/chat/completions";
+
+// "anthropic" (default) or "groq" (free tier, OpenAI-style API). Set AI_PROVIDER to switch.
+export const PROVIDER = process.env.AI_PROVIDER === "groq" ? "groq" : "anthropic";
 
 // US dollars per million tokens.
 const PRICE: Record<string, { input: number; output: number; cacheRead: number; cacheWrite: number }> = {
   "claude-sonnet-4-5": { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 },
   "claude-haiku-4-5": { input: 1, output: 5, cacheRead: 0.1, cacheWrite: 1.25 },
+  "claude-sonnet-5-5": { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
+  "claude-haiku-5-5": { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125 },
 };
 
-export const MODELS = {
-  generate: process.env.MODEL_GENERATE ?? "claude-sonnet-4-5",
-  check: process.env.MODEL_CHECK ?? "claude-haiku-4-5",
-};
+export const MODELS =
+  PROVIDER === "groq"
+    ? {
+        generate: process.env.MODEL_GENERATE ?? "openai/gpt-oss-120b",
+        check: process.env.MODEL_CHECK ?? "openai/gpt-oss-120b",
+      }
+    : {
+        generate: process.env.MODEL_GENERATE ?? "claude-sonnet-4-5",
+        check: process.env.MODEL_CHECK ?? "claude-haiku-4-5",
+      };
 
 export function hasKey(): boolean {
-  return Boolean(process.env.ANTHROPIC_API_KEY);
+  return Boolean(PROVIDER === "groq" ? process.env.GROQ_API_KEY : process.env.ANTHROPIC_API_KEY);
 }
 
 type Block = { type: string; text?: string };
@@ -26,6 +38,7 @@ export async function callClaude(options: {
   maxTokens?: number;
   cache?: boolean;
 }): Promise<{ text: string; usage: Usage }> {
+  if (PROVIDER === "groq") return callGroq(options);
   const key = process.env.ANTHROPIC_API_KEY;
   if (!key) throw new Error("No ANTHROPIC_API_KEY is set.");
 
@@ -88,6 +101,55 @@ export async function callClaude(options: {
       outputTokens: output,
       cachedInputTokens: cacheRead,
       costUsd,
+      ms: Date.now() - started,
+    },
+  };
+}
+
+// Groq's free tier, through its OpenAI-compatible endpoint. Cost is reported as 0.
+async function callGroq(options: {
+  model: string;
+  system: string;
+  user: string;
+  maxTokens?: number;
+}): Promise<{ text: string; usage: Usage }> {
+  const key = process.env.GROQ_API_KEY;
+  if (!key) throw new Error("No GROQ_API_KEY is set.");
+
+  const started = Date.now();
+  const res = await fetch(GROQ_API, {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
+    body: JSON.stringify({
+      model: options.model,
+      // gpt-oss models spend tokens reasoning first, so give them extra room.
+      max_completion_tokens: (options.maxTokens ?? 2048) * 2,
+      ...(options.model.includes("gpt-oss") ? { reasoning_effort: "low" } : {}),
+      messages: [
+        { role: "system", content: options.system },
+        { role: "user", content: options.user },
+      ],
+    }),
+  });
+
+  if (!res.ok) {
+    const body = await res.text();
+    throw new Error(`Groq returned ${res.status}: ${body.slice(0, 240)}`);
+  }
+
+  const data = (await res.json()) as {
+    choices?: { message?: { content?: string | null } }[];
+    usage?: { prompt_tokens?: number; completion_tokens?: number };
+  };
+
+  return {
+    text: (data.choices?.[0]?.message?.content ?? "").trim(),
+    usage: {
+      model: options.model,
+      inputTokens: data.usage?.prompt_tokens ?? 0,
+      outputTokens: data.usage?.completion_tokens ?? 0,
+      cachedInputTokens: 0,
+      costUsd: 0,
       ms: Date.now() - started,
     },
   };

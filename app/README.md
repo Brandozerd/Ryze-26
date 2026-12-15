@@ -37,3 +37,15 @@ examples go to Anthropic's Claude. Nothing is stored on the server.
 npm run build
 npm run lint
 ```
+
+## Free mode (Groq)
+
+No Claude key? Groq has a free tier (rate-limited). Get a key at console.groq.com and set:
+
+```
+AI_PROVIDER=groq
+GROQ_API_KEY=gsk_...
+```
+
+It uses `openai/gpt-oss-120b` by default (override with `MODEL_GENERATE` / `MODEL_CHECK`). Expect more
+questions to be thrown out on hard MCAT and law items; check quality before recording a demo.
