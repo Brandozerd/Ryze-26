@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePill } from "../../lib/use-pill";
+import { extractText } from "../../lib/extract-text";
 import { DAILY_GOAL_MIN, addBeans, addFocusMinutes } from "@/lib/study-stats";
 import { PRESETS, type FormatProfile } from "@/lib/exam-formats";
 import { formatClock } from "@/lib/format";
@@ -72,6 +73,27 @@ export default function PracticePage() {
   const [profile, setProfile] = useState<FormatProfile>(PRESETS[0]);
   const [vibe, setVibe] = useState(0);
   const [pasted, setPasted] = useState("");
+  const [uploadStatus, setUploadStatus] = useState<string | null>(null);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [uploading, setUploading] = useState(false);
+
+  async function handleUpload(file: File | undefined) {
+    if (!file) return;
+    setUploading(true);
+    setUploadError(null);
+    try {
+      const text = await extractText(file, setUploadStatus);
+      setPasted((current) => (current.trim() ? `${current.trim()}\n\n${text}` : text));
+      setUploadStatus(
+        "Text added below. Check it, delete any names or grades, then press Read my format.",
+      );
+    } catch (caught) {
+      setUploadStatus(null);
+      setUploadError(caught instanceof Error ? caught.message : "Could not read that file.");
+    } finally {
+      setUploading(false);
+    }
+  }
   const [reading, setReading] = useState(false);
   const [topics, setTopics] = useState<string[]>([]);
   const [topicDraft, setTopicDraft] = useState("");
@@ -1164,10 +1186,41 @@ export default function PracticePage() {
             className="tab-in grid gap-5 lg:grid-cols-[1.1fr_0.9fr] lg:items-start"
           >
             <Panel innerClassName="p-4 sm:p-6">
-              <p className="eyebrow">Paste your own</p>
+              <p className="eyebrow">Paste or upload your own</p>
               <p className="mt-1.5 text-xs leading-[1.7] text-muted">
                 Two or three questions are enough. Include the choices and the key if you have it.
               </p>
+              <label
+                className={`mt-3 flex cursor-pointer items-center justify-center gap-2 rounded-[14px] border-2 border-dashed border-ink/25 px-4 py-3 text-sm font-semibold transition hover:border-ink/50 focus-within:border-ink/60 ${uploading ? "pointer-events-none opacity-60" : ""}`}
+              >
+                <input
+                  type="file"
+                  accept="application/pdf,image/*"
+                  className="sr-only"
+                  aria-label="Upload a PDF or a photo of an old test"
+                  disabled={uploading}
+                  onChange={(event) => {
+                    void handleUpload(event.target.files?.[0]);
+                    event.target.value = "";
+                  }}
+                />
+                <span aria-hidden="true">📄</span>
+                {uploading ? "Reading…" : "Upload a PDF or photo of an old quiz"}
+              </label>
+              <p className="mt-1.5 text-[11px] leading-[1.6] text-muted">
+                The file is read on your device and never uploaded. Only the text you keep below is
+                sent when you press Read my format. Handwriting may not read well.
+              </p>
+              {uploadStatus ? (
+                <p role="status" className="mt-2 text-xs font-semibold leading-[1.6]">
+                  {uploadStatus}
+                </p>
+              ) : null}
+              {uploadError ? (
+                <p role="alert" className="mt-2 text-xs font-semibold leading-[1.6] text-warn">
+                  {uploadError}
+                </p>
+              ) : null}
               <textarea
                 id="examples"
                 aria-label="Paste your own questions"
@@ -1186,7 +1239,7 @@ export default function PracticePage() {
                   {reading ? "Reading the format…" : "Read my format"}
                 </Btn>
                 <span className="text-xs leading-[1.7] text-muted">
-                  Pasted examples go to Anthropic&apos;s Claude. Nothing is stored here.
+                  Your text goes to this app&apos;s AI service (named on the home page). Nothing is stored here.
                 </span>
               </div>
               {readNotice ? (
