@@ -142,8 +142,12 @@ async function callOpenStyle(provider: OpenProvider, options: {
     body: JSON.stringify({
       model: options.model,
       // gpt-oss models spend tokens reasoning first, so give them extra room.
-      max_completion_tokens: (options.maxTokens ?? 2048) * 2,
-      ...(cfg.reasoningEffort && options.model.includes("gpt-oss") ? { reasoning_effort: "low" } : {}),
+      max_completion_tokens: (options.maxTokens ?? 2048) * 4,
+      // How hard gpt-oss thinks: "low" is fastest but wrote and checked questions badly in live
+      // tests; "medium" is the default; set AI_REASONING=high for the most careful answers.
+      ...(cfg.reasoningEffort && options.model.includes("gpt-oss")
+        ? { reasoning_effort: process.env.AI_REASONING ?? "medium" }
+        : {}),
       messages: [
         { role: "system", content: options.system },
         { role: "user", content: options.user },
