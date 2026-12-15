@@ -1,6 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
+import { MathText } from "./math-text";
 import type { QualityStats, Question } from "@/lib/types";
 import { formatUsd } from "@/lib/format";
 
@@ -195,12 +196,12 @@ export function QuestionCard({
 
         {question.passage ? (
           <blockquote className="soft-box px-4 py-3 text-[0.95rem] leading-[1.7]">
-            {question.passage}
+            <MathText text={question.passage} />
           </blockquote>
         ) : null}
 
         <p className="mt-5 text-[1.12rem] font-bold leading-[1.6] sm:text-[1.18rem]">
-          {question.stem}
+          <MathText text={question.stem} />
         </p>
 
         <ul className="mt-5 space-y-2.5">
@@ -222,7 +223,7 @@ export function QuestionCard({
                   <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-surface text-[11px] font-extrabold text-muted">
                     {String.fromCharCode(65 + choice)}
                   </span>
-                  <span className="flex-1">{option}</span>
+                  <span className="flex-1"><MathText text={option} /></span>
                   {isKey ? (
                     <span className="shrink-0 text-[10px] font-extrabold text-ok">key</span>
                   ) : null}
@@ -238,12 +239,12 @@ export function QuestionCard({
         {revealed ? (
           <div className="pop mt-4 space-y-3">
             <p className="soft-box px-4 py-3 text-[0.9rem] leading-[1.7]">
-              {question.explanation}
+              <MathText text={question.explanation} />
             </p>
             {selected !== question.answerIndex ? (
               <p className="flex flex-wrap items-center gap-2 text-[0.85rem] leading-[1.6] text-muted">
                 <Chip tone="warn">{question.trap}</Chip>
-                <span>{question.trapNote}</span>
+                <span><MathText text={question.trapNote} /></span>
               </p>
             ) : null}
             <div className="flex items-center justify-between gap-3">
@@ -368,7 +369,7 @@ export function ScoreView({
                 <span className="nums text-[11px] font-bold text-muted">
                   {String(index + 1).padStart(2, "0")}
                 </span>
-                <span className="line-clamp-1 min-w-0 flex-1 font-semibold">{question.stem}</span>
+                <span className="line-clamp-1 min-w-0 flex-1 font-semibold"><MathText text={question.stem} /></span>
                 <span className="hidden text-[11px] font-semibold text-muted sm:inline">
                   {question.trap}
                 </span>
@@ -398,11 +399,11 @@ export function ScoreView({
                     </p>
                   ) : null}
                 </div>
-                <p className="text-sm leading-[1.7]">{question.explanation}</p>
+                <p className="text-sm leading-[1.7]"><MathText text={question.explanation} /></p>
                 {!right ? (
                   <p className="text-[0.82rem] leading-[1.6] text-muted">
                     <span className="font-extrabold text-warn">{question.trap}:</span>{" "}
-                    {question.trapNote}
+                    <MathText text={question.trapNote} />
                   </p>
                 ) : null}
               </div>
