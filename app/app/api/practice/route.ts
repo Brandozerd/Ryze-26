@@ -250,16 +250,38 @@ export async function POST(request: Request) {
       })),
     });
 
-    try {
-      const blind = await callClaude({
+    // The blind solve and the ambiguity review don't depend on each other, so they run at the
+    // same time. Results are used exactly as before: the review only counts if the blind solve worked.
+    const [blindResult, reviewResult] = await Promise.allSettled([
+      callClaude({
         model: MODELS.check,
         system: BLIND_SYSTEM,
         user: blindInput,
         maxTokens: 1500,
-      });
-      usages.push(blind.usage);
-      const solutions = parseJson<{ solutions?: { id?: unknown; choice?: unknown }[] }>(blind.text)
-        .solutions;
+      }),
+      callClaude({
+        model: MODELS.check,
+        system: AMBIGUITY_SYSTEM,
+        user: JSON.stringify({
+          questions: questions.map((question) => ({
+            id: question.id,
+            passage: question.passage ?? null,
+            stem: question.stem,
+            options: question.options,
+            key: question.answerIndex,
+          })),
+        }),
+        maxTokens: 2000,
+      }),
+    ]);
+    const reason = (error: unknown) => (error instanceof Error ? error.message : "unknown error");
+
+    try {
+      if (blindResult.status === "rejected") throw blindResult.reason;
+      usages.push(blindResult.value.usage);
+      const solutions = parseJson<{ solutions?: { id?: unknown; choice?: unknown }[] }>(
+        blindResult.value.text,
+      ).solutions;
       if (!Array.isArray(solutions)) throw new Error("No solutions in the reply.");
       for (const item of solutions) {
         const id = typeof item.id === "string" ? item.id : "";
@@ -270,31 +292,16 @@ export async function POST(request: Request) {
       if (!blindParsed) throw new Error("No solutions in the reply.");
     } catch (error) {
       checked = false;
-      notices.push(
-        `The blind solve did not finish (${error instanceof Error ? error.message : "unknown error"}). The questions below are not checked.`,
-      );
+      notices.push(`The blind solve did not finish (${reason(error)}). The questions below are not checked.`);
     }
 
+    if (reviewResult.status === "fulfilled") usages.push(reviewResult.value.usage);
     if (blindParsed) {
       try {
-        const review = await callClaude({
-          model: MODELS.check,
-          system: AMBIGUITY_SYSTEM,
-          user: JSON.stringify({
-            questions: questions.map((question) => ({
-              id: question.id,
-              passage: question.passage ?? null,
-              stem: question.stem,
-              options: question.options,
-              key: question.answerIndex,
-            })),
-          }),
-          maxTokens: 2000,
-        });
-        usages.push(review.usage);
+        if (reviewResult.status === "rejected") throw reviewResult.reason;
         const reviews = parseJson<{
           reviews?: { id?: unknown; secondDefensible?: unknown; reason?: unknown }[];
-        }>(review.text).reviews;
+        }>(reviewResult.value.text).reviews;
         if (!Array.isArray(reviews)) throw new Error("No reviews in the reply.");
         for (const item of reviews) {
           const id = typeof item.id === "string" ? item.id : "";
@@ -309,7 +316,7 @@ export async function POST(request: Request) {
       } catch (error) {
         checked = false;
         notices.push(
-          `The ambiguity check did not finish (${error instanceof Error ? error.message : "unknown error"}). The blind solve ran, but the questions are not fully checked.`,
+          `The ambiguity check did not finish (${reason(error)}). The blind solve ran, but the questions are not fully checked.`,
         );
       }
     }
