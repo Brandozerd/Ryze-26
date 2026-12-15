@@ -206,11 +206,16 @@ export async function POST(request: Request) {
     return NextResponse.json(offlineAnswer(count, difficulty, started, topics, exclude));
   }
 
+  // Live progress: with the header "x-progress: 1" the reply is a stream of JSON lines
+  // ({stage:"writing"}, {stage:"checking"}, then {stage:"done", status, body}), so the
+  // page can show each real step as it happens. Without the header the reply is plain JSON.
+  const run = async (report: (event: Record<string, unknown>) => void): Promise<NextResponse> => {
   const usages: Usage[] = [];
   const notices: string[] = [];
   const ask = clamp(count, 1, 10);
 
   try {
+    report({ stage: "writing", count: ask });
     const generator = await callClaude({
       model: MODELS.generate,
       system: GENERATOR_SYSTEM,
@@ -233,6 +238,7 @@ export async function POST(request: Request) {
     const parsed = parseJson<{ questions?: RawQuestion[] }>(generator.text);
     const generated = normalizeQuestions(parsed.questions ?? [], profile, difficulty);
     if (!generated.length) throw new Error("The model returned no usable questions.");
+    report({ stage: "checking", generated: generated.length });
 
     let questions = generated;
     let checked = true;
@@ -391,4 +397,21 @@ export async function POST(request: Request) {
       { status: 502 },
     );
   }
+  };
+
+  if (request.headers.get("x-progress") !== "1") return run(() => {});
+
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream({
+    async start(controller) {
+      const send = (event: Record<string, unknown>) =>
+        controller.enqueue(encoder.encode(`${JSON.stringify(event)}\n`));
+      const result = await run(send);
+      send({ stage: "done", status: result.status, body: await result.json() });
+      controller.close();
+    },
+  });
+  return new Response(stream, {
+    headers: { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store" },
+  });
 }

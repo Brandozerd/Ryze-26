@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePill } from "../../lib/use-pill";
 import { extractText } from "../../lib/extract-text";
+import { PipelineSteps, type Progress } from "./pipeline-steps";
 import { DAILY_GOAL_MIN, addBeans, addFocusMinutes } from "@/lib/study-stats";
 import { PRESETS, type FormatProfile } from "@/lib/exam-formats";
 import { formatClock } from "@/lib/format";
@@ -26,6 +27,46 @@ async function postJson<T>(url: string, body: unknown): Promise<T> {
   const data = (await response.json().catch(() => ({}))) as T & { error?: string };
   if (!response.ok) throw new Error(data.error ?? `The request failed (${response.status}).`);
   return data;
+}
+
+
+
+// Asks for live progress. Falls back to a plain JSON reply (offline sample deck).
+async function postPractice<T>(onStage: ((progress: Progress) => void) | undefined, body: unknown): Promise<T> {
+  const response = await fetch("/api/practice", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-progress": "1" },
+    body: JSON.stringify(body),
+  });
+  if (!(response.headers.get("content-type") ?? "").includes("ndjson") || !response.body) {
+    const data = (await response.json().catch(() => ({}))) as T & { error?: string };
+    if (!response.ok) throw new Error(data.error ?? `The request failed (${response.status}).`);
+    return data;
+  }
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (value) buffer += value;
+    let newline = buffer.indexOf("\n");
+    while (newline !== -1) {
+      const line = buffer.slice(0, newline).trim();
+      buffer = buffer.slice(newline + 1);
+      newline = buffer.indexOf("\n");
+      if (!line) continue;
+      const event = JSON.parse(line) as { stage: string; status?: number; body?: T & { error?: string } };
+      if (event.stage === "done") {
+        onStage?.(null);
+        const data = (event.body ?? {}) as T & { error?: string };
+        if ((event.status ?? 200) >= 400) throw new Error(data.error ?? `The request failed (${event.status}).`);
+        return data;
+      }
+      onStage?.(event as Progress);
+    }
+    if (done) break;
+  }
+  onStage?.(null);
+  throw new Error("The connection closed before the questions were ready.");
 }
 
 type TabId = "test" | "results" | "profile";
@@ -73,6 +114,11 @@ export default function PracticePage() {
   const [profile, setProfile] = useState<FormatProfile>(PRESETS[0]);
   const [vibe, setVibe] = useState(0);
   const [pasted, setPasted] = useState("");
+  const [progress, setProgress] = useState<Progress>(null);
+  // /practice?tab=edit opens the paste-or-upload panel (linked from the home page).
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("tab") === "edit") setTab("profile");
+  }, []);
   const [uploadStatus, setUploadStatus] = useState<string | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
@@ -308,7 +354,7 @@ export default function PracticePage() {
     setStudyRunning(false);
     sessionStart.current = Date.now();
     try {
-      const data = await postJson<PracticeResponse>("/api/practice", {
+      const data = await postPractice<PracticeResponse>(setProgress, {
         profile,
         mode: nextMode,
         count: nextMode === "test" ? count : 4,
@@ -344,7 +390,7 @@ export default function PracticePage() {
     setAdding(true);
     try {
       const usedIds = session?.questions.map((question) => question.id) ?? [];
-      const data = await postJson<PracticeResponse>("/api/practice", {
+      const data = await postPractice<PracticeResponse>(undefined, {
         profile,
         mode: "drill",
         count: 3,
@@ -401,7 +447,7 @@ export default function PracticePage() {
     setError(null);
     const token = requestToken.current;
     try {
-      const data = await postJson<PracticeResponse>("/api/practice", {
+      const data = await postPractice<PracticeResponse>(setProgress, {
         profile,
         mode: "test",
         count,
@@ -902,9 +948,11 @@ export default function PracticePage() {
             </Panel>
 
             {phase === "loading" ? (
-              <p role="status" aria-live="polite" className="animate-pulse text-center text-xs font-bold text-muted">
-                {quizActive ? "Writing your quiz…" : "Writing and checking the questions…"}
-              </p>
+              <div className="pop fixed inset-x-0 bottom-28 z-40 px-3">
+                <Panel className="mx-auto w-full max-w-md" innerClassName="p-0">
+                  <PipelineSteps progress={progress} quiz={quizActive} />
+                </Panel>
+              </div>
             ) : null}
           </div>
         )}
@@ -1204,7 +1252,9 @@ export default function PracticePage() {
                     event.target.value = "";
                   }}
                 />
-                <span aria-hidden="true">📄</span>
+                <svg aria-hidden="true" viewBox="0 0 20 20" className="h-4 w-4 shrink-0" fill="none">
+                  <path d="M10 13V3.5M6.2 7.2L10 3.4l3.8 3.8M3.5 12.5v2.2c0 1 .8 1.8 1.8 1.8h9.4c1 0 1.8-.8 1.8-1.8v-2.2" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
                 {uploading ? "Reading…" : "Upload a PDF or photo of an old quiz"}
               </label>
               <p className="mt-1.5 text-[11px] leading-[1.6] text-muted">

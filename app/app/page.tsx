@@ -7,8 +7,8 @@ import { Typewriter } from "./typewriter";
 const STEPS = [
   {
     number: "01",
-    title: "Paste a format",
-    body: "Two or three questions from any test, or start from SAT, ACT, MCAT or a classroom quiz.",
+    title: "Paste or upload a format",
+    body: "Two or three questions, a PDF, or a photo of an old quiz. Or start from SAT, ACT, MCAT or a classroom quiz.",
     tint: "var(--accent-primary)",
   },
   {
@@ -44,8 +44,8 @@ export default function Home() {
               />
             </h1>
             <p className="mt-4 max-w-lg text-[0.95rem] leading-[1.65] text-muted">
-              Pasted questions in any format become new practice questions at the difficulty you
-              choose. Every one is solved blind by a second AI, then checked for a second
+              Paste questions, or upload a PDF or photo of an old quiz. They become new practice
+              questions in the same format, at the difficulty you choose. Every one is solved blind by a second AI, then checked for a second
               defensible answer before it reaches you.
             </p>
 
@@ -54,9 +54,9 @@ export default function Home() {
                 Start a test
                 <span className="btn-arrow">→</span>
               </Link>
-              <a href="#how" className="btn">
-                How it works
-              </a>
+              <Link href="/practice?tab=edit" className="btn">
+                Upload an old quiz
+              </Link>
             </div>
 
             <div className="mt-6 flex flex-wrap gap-2">
