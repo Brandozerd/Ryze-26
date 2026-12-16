@@ -151,6 +151,12 @@ export function QualityLine({
         )}
         <CheckBadge checked={checked} />
       </div>
+      {checked && !offline ? (
+        <p className="basis-full text-[11px] leading-[1.6] text-muted">
+          Checked means a second AI solved it blind and looked for a second right answer. Not perfect: in our
+          test, 18 of 21 checked questions were fully right. Report anything that looks off.
+        </p>
+      ) : null}
     </Panel>
   );
 }
@@ -309,7 +315,7 @@ export function ScoreView({
             </p>
             <p className="mt-2 text-sm font-semibold text-muted">
               <span className="nums">{percent}%</span> correct
-              {checked ? " · every question passed the check" : " · the check did not run"}
+              {checked ? " · every question passed the check (about 1 in 7 may still be off)" : " · the check did not run"}
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
