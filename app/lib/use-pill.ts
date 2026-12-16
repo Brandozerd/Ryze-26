@@ -13,8 +13,13 @@ export function usePill(active: string) {
       setPill({ x: el.offsetLeft, y: el.offsetTop, w: el.offsetWidth, h: el.offsetHeight });
     };
     measure();
+    // Re-measure when the window or the text size changes (see TextSizeButton).
     window.addEventListener("resize", measure);
-    return () => window.removeEventListener("resize", measure);
+    window.addEventListener("ff-text-size", measure);
+    return () => {
+      window.removeEventListener("resize", measure);
+      window.removeEventListener("ff-text-size", measure);
+    };
   }, [active]);
 
   return { refs, pill };

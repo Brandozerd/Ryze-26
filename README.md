@@ -31,7 +31,7 @@ Format Forge is built on both: lots of practice tests, in the exact form of the 
 3. **Practice, checked.** New questions at difficulty 1–10. A second AI solves each one without the answer key while a review looks for a second defensible answer; both run at once and the screen shows each step live. Questions that fail are thrown out before you see them.
 4. **Focus next.** Your score by skill, your weakest skill, the trap you fell for most (with the question it happened on), and a one-click 4-question drill on that skill. This part uses your own answers, not another AI call, so it's instant and can't make things up.
 
-Also: an adaptive drill (2 right: harder; a miss: easier), presets for SAT, ACT, MCAT and classroom quizzes, study timers that end in a short quiz, and a **Report** button on every question.
+Also: an adaptive drill (2 right: harder; a miss: easier), presets for SAT, ACT, MCAT and classroom quizzes, study timers that end in a short quiz, a text-size button (3 sizes, saved), and a **Report** button on every question.
 
 ## Why not just ask ChatGPT?
 
@@ -42,6 +42,10 @@ Also: an adaptive drill (2 right: harder; a miss: easier), presets for SAT, ACT,
 | Answer key checked before you see it | No | Blind solve + second-answer review; failures thrown out |
 | Honest about errors | No | Measured, and shown next to the badge |
 | Tells you what to study next | Only if you ask | Focus next card + one-click drill |
+
+### And other study apps?
+
+Some study apps (for example [Studyflash](https://studyflash.com/features/quizzes), [AskSia](https://www.asksia.ai/test-prep), [SceneSnap](https://scenesnap.co/past-exam-generator) and [Foliq](https://foliq.ai/generate/exam/)) also say they write practice in the style of past exams you upload. In a Dec 16 search of their public pages, we found none that describes checking its answer keys before you see them, publishes its error rate, or shows you the format it learned so you can edit it. That checking is what Format Forge is built around. (We read their websites; we did not test their apps.)
 
 ## Does the check work? (honest numbers)
 
@@ -61,7 +65,7 @@ The app says this next to the *Checked* badge. That's why we aim it at class qui
 ## Built with
 
 - **Next.js 16**, React 19, Tailwind CSS 4, deployed on **Vercel**
-- **AI:** Anthropic Claude (Sonnet to write, Haiku to check) by default; free modes on **Groq** (`openai/gpt-oss-120b`) and **NVIDIA** (GLM-5.3 Flash + Nemotron Lightning)
+- **AI:** the live demo runs on **Groq**'s free tier (`openai/gpt-oss-120b` writes and checks), with **NVIDIA** (GLM-5.3 Flash + Nemotron Lightning) as the backup. The code also runs on Anthropic Claude (Sonnet to write, Haiku to check) when a Claude key is set.
 - **pdf.js**, **Tesseract.js**, **KaTeX**
 
 ## What's next

@@ -133,6 +133,14 @@
     background-color: var(--bg-canvas);
   }
 
+  html[data-text="lg"] {
+    font-size: 112.5%;
+  }
+
+  html[data-text="xl"] {
+    font-size: 125%;
+  }
+
   body {
     background-color: var(--bg-canvas);
     background-image:
