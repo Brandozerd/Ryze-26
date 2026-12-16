@@ -110,15 +110,44 @@ function TabBar({ tab, onTab }: { tab: TabId; onTab: (next: TabId) => void }) {
   );
 }
 
+// A made-up chemistry quiz in one teacher's own style (numbered, lettered choices, a point value,
+// a key at the end), used by "Try a sample".
+const SAMPLE_QUIZ = `Chem 1 - Unit 5 Check-In (Gases)  ·  2 pts each  ·  Show work on #3
+
+1. A balloon holds 2.0 L of helium at 300 K. If it is heated to 450 K at constant pressure, its new volume is
+A) 1.3 L
+B) 2.0 L
+C) 3.0 L
+D) 4.5 L
+
+2. Which change would INCREASE the pressure of a gas in a sealed, rigid can?
+A) Cooling the can
+B) Heating the can
+C) Letting some gas escape
+D) Moving the can to a higher altitude
+
+3. How many moles of gas are in 4.48 L at STP?
+A) 0.10 mol
+B) 0.20 mol
+C) 2.0 mol
+D) 4.48 mol
+
+Key: 1-C, 2-B, 3-B`;
+
 export default function PracticePage() {
   const [profile, setProfile] = useState<FormatProfile>(PRESETS[0]);
   const [vibe, setVibe] = useState(0);
   const [pasted, setPasted] = useState("");
   const [progress, setProgress] = useState<Progress>(null);
-  // /practice?tab=edit opens the paste-or-upload panel (linked from the home page).
+  // /practice?tab=edit opens the paste-or-upload panel; &sample=1 also reads the sample quiz
+  // (both linked from the home page).
   useEffect(() => {
-    if (new URLSearchParams(window.location.search).get("tab") === "edit") setTab("profile");
+    const query = new URLSearchParams(window.location.search);
+    if (query.get("tab") === "edit") setTab("profile");
+    if (query.get("sample") === "1") void trySample();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  const [sampleRead, setSampleRead] = useState(false);
   const [uploadStatus, setUploadStatus] = useState<string | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
@@ -312,16 +341,25 @@ export default function PracticePage() {
     }, 140);
   }
 
-  async function readFormat() {
+  // One click for anyone without a quiz handy (like a judge): fill in a made-up teacher quiz
+  // and read its format.
+  async function trySample() {
+    setTab("profile");
+    setPasted(SAMPLE_QUIZ);
+    setSampleRead(await readFormat(SAMPLE_QUIZ));
+  }
+
+  async function readFormat(text: string = pasted): Promise<boolean> {
     setReading(true);
     setError(null);
     setReadNotice(null);
+    setSampleRead(false);
     try {
       const data = await postJson<{
         profile: FormatProfile;
         notice?: string;
         fallback?: boolean;
-      }>("/api/profile", { examples: pasted });
+      }>("/api/profile", { examples: text });
       setProfile(data.profile);
       setReadNotice(
         data.notice ??
@@ -329,8 +367,10 @@ export default function PracticePage() {
             ? "We used the nearest preset. Edit it below."
             : "Format read. Edit anything below."),
       );
+      return !data.fallback;
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Could not read the format.");
+      return false;
     } finally {
       setReading(false);
     }
@@ -1283,11 +1323,19 @@ export default function PracticePage() {
               <div className="mt-3 flex flex-wrap items-center gap-2.5">
                 <Btn
                   variant="secondary"
-                  onClick={readFormat}
+                  onClick={() => void readFormat()}
                   disabled={reading || pasted.trim().length < 20}
                 >
                   {reading ? "Reading the format…" : "Read my format"}
                 </Btn>
+                <button
+                  type="button"
+                  onClick={() => void trySample()}
+                  disabled={reading}
+                  className="text-xs font-semibold underline underline-offset-4 disabled:opacity-50"
+                >
+                  No quiz handy? Try a sample
+                </button>
                 <span className="text-xs leading-[1.7] text-muted">
                   Your text goes to this app&apos;s AI service (named on the home page). Nothing is stored here.
                 </span>
@@ -1296,6 +1344,16 @@ export default function PracticePage() {
                 <p className="mt-3 rounded-[14px] border-[1.5px] border-ink/20 bg-surface px-3.5 py-2.5 text-xs font-semibold leading-[1.7] text-muted">
                   {readNotice}
                 </p>
+              ) : null}
+              {sampleRead && !reading ? (
+                <div className="pop mt-3 flex flex-wrap items-center gap-3">
+                  <Btn onClick={() => void start("test")} trailing="→">
+                    Make a test in this format
+                  </Btn>
+                  <span className="text-xs leading-[1.7] text-muted">
+                    The profile on the right is what it read from the sample.
+                  </span>
+                </div>
               ) : null}
               {profile.source === "fallback" ? (
                 <div className="pop mt-3 rounded-[14px] border-2 border-warn bg-warn-soft px-3.5 py-2.5 text-xs font-semibold leading-[1.6] text-warn">

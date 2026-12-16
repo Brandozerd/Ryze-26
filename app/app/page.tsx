@@ -57,6 +57,12 @@ export default function Home() {
               <Link href="/practice?tab=edit" className="btn">
                 Upload an old quiz
               </Link>
+              <Link
+                href="/practice?tab=edit&sample=1"
+                className="text-sm font-semibold underline underline-offset-4"
+              >
+                No quiz? Try a sample
+              </Link>
             </div>
 
             <div className="mt-6 flex flex-wrap gap-2">

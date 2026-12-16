@@ -25,38 +25,67 @@ const PRICE: Record<string, { input: number; output: number; cacheRead: number; 
 
 // Defaults per provider (override with MODEL_GENERATE / MODEL_CHECK). NVIDIA retired
 // gpt-oss-120b on its free API in Sept 2026; these two were live and tested on Dec 15, 2026.
-export const MODELS =
-  PROVIDER === "nvidia"
-    ? {
-        generate: process.env.MODEL_GENERATE ?? "z-ai/glm-5.3-flash",
-        check: process.env.MODEL_CHECK ?? "nvidia/nemotron-3.5-lightning-30b-a3b",
-      }
-    : PROVIDER === "groq"
-    ? {
-        generate: process.env.MODEL_GENERATE ?? "openai/gpt-oss-120b",
-        check: process.env.MODEL_CHECK ?? "openai/gpt-oss-120b",
-      }
-    : {
-        generate: process.env.MODEL_GENERATE ?? "claude-sonnet-4-5",
-        check: process.env.MODEL_CHECK ?? "claude-haiku-4-5",
-      };
+function modelsFor(provider: "anthropic" | OpenProvider, useOverrides: boolean) {
+  const defaults =
+    provider === "nvidia"
+      ? { generate: "z-ai/glm-5.3-flash", check: "nvidia/nemotron-3.5-lightning-30b-a3b" }
+      : provider === "groq"
+      ? { generate: "openai/gpt-oss-120b", check: "openai/gpt-oss-120b" }
+      : { generate: "claude-sonnet-4-5", check: "claude-haiku-4-5" };
+  if (!useOverrides) return defaults;
+  return {
+    generate: process.env.MODEL_GENERATE ?? defaults.generate,
+    check: process.env.MODEL_CHECK ?? defaults.check,
+  };
+}
+export const MODELS = modelsFor(PROVIDER, true);
+
+function keyFor(provider: "anthropic" | OpenProvider) {
+  return provider === "anthropic" ? process.env.ANTHROPIC_API_KEY : process.env[OPEN_PROVIDERS[provider].keyEnv];
+}
+
+// If a free provider is rate-limited or down, retry the call on a backup: Claude when its key is
+// set (fastest), else the other free provider. Lets several people use the free mode at once.
+const BACKUP: "anthropic" | OpenProvider | null =
+  PROVIDER === "anthropic"
+    ? null
+    : keyFor("anthropic")
+    ? "anthropic"
+    : PROVIDER === "groq" && keyFor("nvidia")
+    ? "nvidia"
+    : PROVIDER === "nvidia" && keyFor("groq")
+    ? "groq"
+    : null;
 
 export function hasKey(): boolean {
-  return Boolean(
-    PROVIDER === "anthropic" ? process.env.ANTHROPIC_API_KEY : process.env[OPEN_PROVIDERS[PROVIDER].keyEnv],
-  );
+  return Boolean(keyFor(PROVIDER));
 }
 
 type Block = { type: string; text?: string };
 
-export async function callClaude(options: {
+type CallOptions = {
   model: string;
+  /** Which job this is, so a backup provider picks its matching model. */
+  role?: "generate" | "check";
   system: string;
   user: string;
   maxTokens?: number;
   cache?: boolean;
-}): Promise<{ text: string; usage: Usage }> {
-  if (PROVIDER !== "anthropic") return callOpenStyle(PROVIDER, options);
+};
+
+export async function callClaude(options: CallOptions): Promise<{ text: string; usage: Usage }> {
+  if (PROVIDER === "anthropic") return callAnthropic(options);
+  try {
+    return await callOpenStyle(PROVIDER, options, BACKUP ? 1 : 2);
+  } catch (caught) {
+    if (!BACKUP) throw caught;
+    console.warn(`${OPEN_PROVIDERS[PROVIDER].label} failed, using backup ${BACKUP}:`, caught);
+    const backupOptions = { ...options, model: modelsFor(BACKUP, false)[options.role ?? "generate"] };
+    return BACKUP === "anthropic" ? callAnthropic(backupOptions) : callOpenStyle(BACKUP, backupOptions, 2);
+  }
+}
+
+async function callAnthropic(options: CallOptions): Promise<{ text: string; usage: Usage }> {
   const key = process.env.ANTHROPIC_API_KEY;
   if (!key) throw new Error("No ANTHROPIC_API_KEY is set.");
 
@@ -125,12 +154,11 @@ export async function callClaude(options: {
 }
 
 // Free tiers (Groq, NVIDIA) through their OpenAI-compatible endpoints. Cost is reported as 0.
-async function callOpenStyle(provider: OpenProvider, options: {
-  model: string;
-  system: string;
-  user: string;
-  maxTokens?: number;
-}): Promise<{ text: string; usage: Usage }> {
+async function callOpenStyle(
+  provider: OpenProvider,
+  options: CallOptions,
+  maxRetries: number,
+): Promise<{ text: string; usage: Usage }> {
   const cfg = OPEN_PROVIDERS[provider];
   const key = process.env[cfg.keyEnv];
   if (!key) throw new Error(`No ${cfg.keyEnv} is set.`);
@@ -156,9 +184,9 @@ async function callOpenStyle(provider: OpenProvider, options: {
   });
 
   // Free tiers rate-limit hard (Groq: about 8,000 tokens a minute). On 429, wait as long as the
-  // provider asks (capped) and try again, up to twice, instead of failing the request.
+  // provider asks (capped) and try again (fewer times when a backup can take over).
   let res = await send();
-  for (let attempt = 0; res.status === 429 && attempt < 2; attempt += 1) {
+  for (let attempt = 0; res.status === 429 && attempt < maxRetries; attempt += 1) {
     const hint = (await res.text()).match(/try again in ([0-9.]+)\s*(ms|s)/i);
     const waitMs = hint ? Number(hint[1]) * (hint[2].toLowerCase() === "ms" ? 1 : 1000) : 5000;
     await new Promise((resolve) => setTimeout(resolve, Math.min(waitMs + 400, 15000)));
