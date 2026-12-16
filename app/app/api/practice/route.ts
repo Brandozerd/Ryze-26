@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { callClaude, MODELS, hasKey, parseJson, totalCost } from "@/lib/ai";
 import { profileForPrompt, sanitizeProfile, type FormatProfile } from "@/lib/exam-formats";
 import { SAMPLE_QUESTIONS } from "@/lib/offline-deck";
-import type { PracticeResponse, QualityStats, Question, Usage } from "@/lib/types";
+import type { PracticeResponse, QualityStats, Question, RemovedQuestion, Usage } from "@/lib/types";
 
 const GENERATOR_SYSTEM = `You write original practice questions that copy the shape of a given exam format. Return JSON only, with no prose.
 
@@ -123,6 +123,255 @@ function normalizeQuestions(
   return questions;
 }
 
+const LETTERS = "ABCDEFGHIJ";
+const letter = (index: number) => LETTERS[index] ?? String(index + 1);
+const errorText = (error: unknown) => (error instanceof Error ? error.message : "unknown error");
+
+/** Splits pasted quiz text into its questions (lines that start with "1.", "2)" and so on). */
+function splitExamples(text: string): string[] {
+  const parts = text
+    .split(/\n(?=\s*\d{1,2}\s*[.)]\s)/)
+    .map((part) => part.replace(/^\s*\d{1,2}\s*[.)]\s*/, "").replace(/\s+/g, " ").trim())
+    .filter((part) => part.length >= 20);
+  return parts.slice(0, 12).map((part) => part.slice(0, 300));
+}
+
+function words(text: string): string[] {
+  return text.toLowerCase().match(/[a-z]+|\d+(?:\.\d+)?/g) ?? [];
+}
+
+/** True when a new stem copies an example: nearly the same wording, or its numbers in a similar stem. */
+function tooClose(stem: string, examples: string[]): boolean {
+  const stemWords = words(stem);
+  if (stemWords.length < 4) return false;
+  const shingles = (list: string[]) => {
+    const set = new Set<string>();
+    for (let i = 0; i + 2 < list.length; i += 1) set.add(list.slice(i, i + 3).join(" "));
+    return set;
+  };
+  const stemShingles = shingles(stemWords);
+  const stemNumbers = new Set(stemWords.filter((word) => /^\d/.test(word)));
+  return examples.some((example) => {
+    const exampleWords = words(example);
+    const exampleShingles = shingles(exampleWords);
+    let shared = 0;
+    for (const shingle of stemShingles) if (exampleShingles.has(shingle)) shared += 1;
+    // Same template with new numbers is fair practice; same wording or same numbers is a copy.
+    const overlap = stemShingles.size ? shared / stemShingles.size : 0;
+    const exampleNumbers = exampleWords.filter((word) => /^\d/.test(word));
+    const sameNumbers =
+      stemNumbers.size >= 1 && [...stemNumbers].every((number) => exampleNumbers.includes(number));
+    return overlap >= 0.7 || (overlap >= 0.25 && sameNumbers) || (stemNumbers.size >= 2 && sameNumbers);
+  });
+}
+
+type Batch = {
+  questions: Question[];
+  removed: RemovedQuestion[];
+  stats: QualityStats;
+  checked: boolean;
+  notices: string[];
+};
+
+function mergeBatches(batches: Batch[]): Batch {
+  const sum = (key: keyof QualityStats) =>
+    batches.reduce((total, batch) => total + batch.stats[key], 0);
+  return {
+    questions: batches.flatMap((batch) => batch.questions),
+    removed: batches.flatMap((batch) => batch.removed),
+    stats: {
+      generated: sum("generated"),
+      solvedBlind: sum("solvedBlind"),
+      ambiguous: sum("ambiguous"),
+      wrongKey: sum("wrongKey"),
+      passed: sum("passed"),
+      thrownOut: sum("thrownOut"),
+    },
+    checked: batches.every((batch) => batch.checked),
+    notices: batches.flatMap((batch) => batch.notices),
+  };
+}
+
+/**
+ * Runs the blind solve and the second-answer review on a set of questions and keeps only the
+ * ones that pass both. Every question it throws out comes back with the reason.
+ */
+async function checkBatch(generated: Question[], avoid: string[], usages: Usage[]): Promise<Batch> {
+  const removed: RemovedQuestion[] = [];
+  const notices: string[] = [];
+  const toRemoved = (question: Question, reason: string): RemovedQuestion => ({
+    stem: question.stem,
+    options: question.options,
+    answerIndex: question.answerIndex,
+    reason,
+  });
+
+  // Questions that copy the student's own quiz are thrown out before any AI check.
+  const fresh = generated.filter((question) => {
+    if (!tooClose(question.stem, avoid)) return true;
+    removed.push(toRemoved(question, "Too close to a question on your own quiz, so it would test memory, not the skill."));
+    return false;
+  });
+
+  let questions = fresh;
+  let checked = true;
+  let blindParsed = false;
+  let ambiguousParsed = false;
+  const blindChoices = new Map<string, number>();
+  const secondAnswers = new Map<string, number>();
+  const secondReasons = new Map<string, string>();
+  const reviewed = new Set<string>();
+  let wrongKey = 0;
+  let ambiguous = 0;
+
+  if (fresh.length) {
+    // The blind solve and the ambiguity review don't depend on each other, so they run at the
+    // same time. The review only counts if the blind solve worked.
+    const [blindResult, reviewResult] = await Promise.allSettled([
+      callClaude({
+        model: MODELS.check,
+        role: "check",
+        system: BLIND_SYSTEM,
+        user: JSON.stringify({
+          questions: fresh.map((question) => ({
+            id: question.id,
+            passage: question.passage ?? null,
+            stem: question.stem,
+            options: question.options,
+          })),
+        }),
+        maxTokens: 1500,
+      }),
+      callClaude({
+        model: MODELS.check,
+        role: "check",
+        system: AMBIGUITY_SYSTEM,
+        user: JSON.stringify({
+          questions: fresh.map((question) => ({
+            id: question.id,
+            passage: question.passage ?? null,
+            stem: question.stem,
+            options: question.options,
+            key: question.answerIndex,
+          })),
+        }),
+        maxTokens: 2000,
+      }),
+    ]);
+
+    try {
+      if (blindResult.status === "rejected") throw blindResult.reason;
+      usages.push(blindResult.value.usage);
+      const solutions = parseJson<{ solutions?: { id?: unknown; choice?: unknown }[] }>(
+        blindResult.value.text,
+      ).solutions;
+      if (!Array.isArray(solutions)) throw new Error("No solutions in the reply.");
+      for (const item of solutions) {
+        const id = typeof item.id === "string" ? item.id : "";
+        const choice = Number(item.choice);
+        if (id && Number.isInteger(choice)) blindChoices.set(id, choice);
+      }
+      blindParsed = blindChoices.size > 0;
+      if (!blindParsed) throw new Error("No solutions in the reply.");
+    } catch (error) {
+      checked = false;
+      notices.push(`The blind solve did not finish (${errorText(error)}). The questions below are not checked.`);
+    }
+
+    if (reviewResult.status === "fulfilled") usages.push(reviewResult.value.usage);
+    if (blindParsed) {
+      try {
+        if (reviewResult.status === "rejected") throw reviewResult.reason;
+        const reviews = parseJson<{
+          reviews?: { id?: unknown; secondDefensible?: unknown; reason?: unknown }[];
+        }>(reviewResult.value.text).reviews;
+        if (!Array.isArray(reviews)) throw new Error("No reviews in the reply.");
+        for (const item of reviews) {
+          const id = typeof item.id === "string" ? item.id : "";
+          const second =
+            item.secondDefensible === null || item.secondDefensible === undefined
+              ? null
+              : Number(item.secondDefensible);
+          if (id) reviewed.add(id);
+          if (id && second !== null && Number.isInteger(second)) {
+            secondAnswers.set(id, second);
+            if (typeof item.reason === "string" && item.reason.trim()) {
+              secondReasons.set(id, item.reason.trim().slice(0, 200));
+            }
+          }
+        }
+        ambiguousParsed = true;
+      } catch (error) {
+        checked = false;
+        notices.push(
+          `The ambiguity check did not finish (${errorText(error)}). The blind solve ran, but the questions are not fully checked.`,
+        );
+      }
+    }
+
+    let skipped = 0;
+    if (blindParsed) {
+      questions = fresh.filter((question) => {
+        const blindChoice = blindChoices.get(question.id);
+        const second = secondAnswers.get(question.id);
+        // A question the checker never reached is unchecked, so it is thrown out, not shown as checked.
+        const unsolved = blindChoice === undefined;
+        const unreviewed = ambiguousParsed && !reviewed.has(question.id);
+        const badKey = !unsolved && blindChoice !== question.answerIndex;
+        const badAmbiguity =
+          ambiguousParsed &&
+          second !== undefined &&
+          second !== null &&
+          second !== question.answerIndex &&
+          second >= 0 &&
+          second < question.options.length;
+        if (unsolved || unreviewed) {
+          skipped += 1;
+          removed.push(toRemoved(question, "The checker did not reach it, so it was not shown unchecked."));
+        } else if (badKey) {
+          removed.push(
+            toRemoved(
+              question,
+              `Solved blind, a second AI picked ${letter(blindChoice)}, but the key said ${letter(question.answerIndex)}.`,
+            ),
+          );
+        } else if (badAmbiguity) {
+          const why = secondReasons.get(question.id);
+          removed.push(
+            toRemoved(
+              question,
+              `The checker found a second answer that could be defended: ${letter(second)}.${why ? ` ${why}` : ""}`,
+            ),
+          );
+        }
+        if (badKey) wrongKey += 1;
+        if (badAmbiguity) ambiguous += 1;
+        return !unsolved && !unreviewed && !badKey && !badAmbiguity;
+      });
+      if (skipped) {
+        notices.push(
+          `The checker skipped ${skipped} question${skipped === 1 ? "" : "s"}, so ${skipped === 1 ? "it was" : "they were"} thrown out.`,
+        );
+      }
+    }
+  }
+
+  return {
+    questions,
+    removed,
+    stats: {
+      generated: generated.length,
+      solvedBlind: blindParsed ? blindChoices.size : 0,
+      ambiguous,
+      wrongKey,
+      passed: questions.length,
+      thrownOut: generated.length - questions.length,
+    },
+    checked: fresh.length ? checked : true,
+    notices,
+  };
+}
+
 function offlineAnswer(
   count: number,
   difficulty: number,
@@ -169,6 +418,8 @@ export async function POST(request: Request) {
     difficulty?: unknown;
     topics?: unknown;
     exclude?: unknown;
+    avoid?: unknown;
+    early?: unknown;
   };
   try {
     body = await request.json();
@@ -202,203 +453,137 @@ export async function POST(request: Request) {
     }
   }
 
+  // The student's own example questions, so the writer can steer away from them and the
+  // server can throw out any question that is too close to one.
+  const avoid = splitExamples(typeof body.avoid === "string" ? body.avoid.slice(0, 4000) : "");
+
   if (!hasKey()) {
     return NextResponse.json(offlineAnswer(count, difficulty, started, topics, exclude));
   }
 
   // Live progress: with the header "x-progress: 1" the reply is a stream of JSON lines
-  // ({stage:"writing"}, {stage:"checking"}, then {stage:"done", status, body}), so the
-  // page can show each real step as it happens. Without the header the reply is plain JSON.
+  // ({stage:"writing"}, {stage:"checking"}, optionally {stage:"first", body}, then
+  // {stage:"done", status, body}), so the page can show each real step as it happens.
+  // With "early": true, question 1 is written and checked on its own, in parallel with the
+  // rest, and sent as soon as it passes, so the student can start before the set is done.
+  // Without the header the reply is plain JSON.
+  const early = body.early === true && request.headers.get("x-progress") === "1";
   const run = async (report: (event: Record<string, unknown>) => void): Promise<NextResponse> => {
-  const usages: Usage[] = [];
-  const notices: string[] = [];
-  const ask = clamp(count, 1, 10);
+    const usages: Usage[] = [];
+    const ask = clamp(count, 1, 10);
 
-  try {
-    report({ stage: "writing", count: ask });
-    const generator = await callClaude({
-      model: MODELS.generate,
-      system: GENERATOR_SYSTEM,
-      user: `Format profile:\n${profileForPrompt(profile)}\n\n${
-        topics.length
-          ? `Center every question on these topics: ${topics.join(
-              ", ",
-            )}. Use the profile's skills and traps to shape the questions.\n\n`
-          : ""
-      }Write ${ask} original questions for a ${mode === "drill" ? "short drill" : "practice test"}. Target difficulty: ${difficulty} of 10.\n\n${
-        mode === "drill"
-          ? "Use one skill per question. Keep stems short and single-step in wording."
-          : "Mix the skills. Keep a steady difficulty across the set."
-      }\n\nReturn the JSON object.`,
-      maxTokens: 4000,
-      cache: true,
-    });
-    usages.push(generator.usage);
-
-    const parsed = parseJson<{ questions?: RawQuestion[] }>(generator.text);
-    const generated = normalizeQuestions(parsed.questions ?? [], profile, difficulty);
-    if (!generated.length) throw new Error("The model returned no usable questions.");
-    report({ stage: "checking", generated: generated.length });
-
-    let questions = generated;
-    let checked = true;
-    let blindParsed = false;
-    let ambiguousParsed = false;
-    const blindChoices = new Map<string, number>();
-    const secondAnswers = new Map<string, number>();
-    const reviewed = new Set<string>();
-
-    const blindInput = JSON.stringify({
-      questions: questions.map((question) => ({
-        id: question.id,
-        passage: question.passage ?? null,
-        stem: question.stem,
-        options: question.options,
-      })),
-    });
-
-    // The blind solve and the ambiguity review don't depend on each other, so they run at the
-    // same time. Results are used exactly as before: the review only counts if the blind solve worked.
-    const [blindResult, reviewResult] = await Promise.allSettled([
-      callClaude({
-        model: MODELS.check,
-        role: "check",
-        system: BLIND_SYSTEM,
-        user: blindInput,
-        maxTokens: 1500,
-      }),
-      callClaude({
-        model: MODELS.check,
-        role: "check",
-        system: AMBIGUITY_SYSTEM,
-        user: JSON.stringify({
-          questions: questions.map((question) => ({
-            id: question.id,
-            passage: question.passage ?? null,
-            stem: question.stem,
-            options: question.options,
-            key: question.answerIndex,
-          })),
-        }),
-        maxTokens: 2000,
-      }),
-    ]);
-    const reason = (error: unknown) => (error instanceof Error ? error.message : "unknown error");
-
-    try {
-      if (blindResult.status === "rejected") throw blindResult.reason;
-      usages.push(blindResult.value.usage);
-      const solutions = parseJson<{ solutions?: { id?: unknown; choice?: unknown }[] }>(
-        blindResult.value.text,
-      ).solutions;
-      if (!Array.isArray(solutions)) throw new Error("No solutions in the reply.");
-      for (const item of solutions) {
-        const id = typeof item.id === "string" ? item.id : "";
-        const choice = Number(item.choice);
-        if (id && Number.isInteger(choice)) blindChoices.set(id, choice);
-      }
-      blindParsed = blindChoices.size > 0;
-      if (!blindParsed) throw new Error("No solutions in the reply.");
-    } catch (error) {
-      checked = false;
-      notices.push(`The blind solve did not finish (${reason(error)}). The questions below are not checked.`);
-    }
-
-    if (reviewResult.status === "fulfilled") usages.push(reviewResult.value.usage);
-    if (blindParsed) {
-      try {
-        if (reviewResult.status === "rejected") throw reviewResult.reason;
-        const reviews = parseJson<{
-          reviews?: { id?: unknown; secondDefensible?: unknown; reason?: unknown }[];
-        }>(reviewResult.value.text).reviews;
-        if (!Array.isArray(reviews)) throw new Error("No reviews in the reply.");
-        for (const item of reviews) {
-          const id = typeof item.id === "string" ? item.id : "";
-          const second =
-            item.secondDefensible === null || item.secondDefensible === undefined
-              ? null
-              : Number(item.secondDefensible);
-          if (id) reviewed.add(id);
-          if (id && second !== null && Number.isInteger(second)) secondAnswers.set(id, second);
-        }
-        ambiguousParsed = true;
-      } catch (error) {
-        checked = false;
-        notices.push(
-          `The ambiguity check did not finish (${reason(error)}). The blind solve ran, but the questions are not fully checked.`,
-        );
-      }
-    }
-
-    let wrongKey = 0;
-    let ambiguous = 0;
-    let skipped = 0;
-    if (blindParsed) {
-      questions = generated.filter((question) => {
-        const blindChoice = blindChoices.get(question.id);
-        const second = secondAnswers.get(question.id);
-        // A question the checker never reached is unchecked, so it is thrown out, not shown as checked.
-        const unsolved = blindChoice === undefined;
-        const unreviewed = ambiguousParsed && !reviewed.has(question.id);
-        const badKey = !unsolved && blindChoice !== question.answerIndex;
-        const badAmbiguity =
-          ambiguousParsed &&
-          second !== undefined &&
-          second !== null &&
-          second !== question.answerIndex;
-        if (unsolved || unreviewed) skipped += 1;
-        if (badKey) wrongKey += 1;
-        if (badAmbiguity) ambiguous += 1;
-        return !unsolved && !unreviewed && !badKey && !badAmbiguity;
+    const generate = async (n: number, extra: string): Promise<Question[]> => {
+      const generator = await callClaude({
+        model: MODELS.generate,
+        system: GENERATOR_SYSTEM,
+        user: `Format profile:\n${profileForPrompt(profile)}\n\n${
+          topics.length
+            ? `Center every question on these topics: ${topics.join(
+                ", ",
+              )}. Use the profile's skills and traps to shape the questions.\n\n`
+            : ""
+        }${
+          avoid.length
+            ? `These are questions from the student's real quiz. Do not reuse their scenarios, numbers or wording; test the same skills with new situations:\n${avoid
+                .map((item) => `- ${item}`)
+                .join("\n")}\n\n`
+            : ""
+        }Write ${n} original question${n === 1 ? "" : "s"} for a ${
+          mode === "drill" ? "short drill" : "practice test"
+        }. Target difficulty: ${difficulty} of 10.\n\n${
+          mode === "drill"
+            ? "Use one skill per question. Keep stems short and single-step in wording."
+            : "Mix the skills. Keep a steady difficulty across the set."
+        }${extra ? `\n\n${extra}` : ""}\n\nReturn the JSON object.`,
+        maxTokens: n === 1 ? 1200 : 4000,
+        cache: true,
       });
-      if (skipped) {
-        notices.push(
-          `The checker skipped ${skipped} question${skipped === 1 ? "" : "s"}, so ${skipped === 1 ? "it was" : "they were"} thrown out.`,
-        );
-      }
-    }
-
-    const stats: QualityStats = {
-      generated: generated.length,
-      solvedBlind: blindParsed ? blindChoices.size : 0,
-      ambiguous,
-      wrongKey,
-      passed: questions.length,
-      thrownOut: generated.length - questions.length,
+      usages.push(generator.usage);
+      const parsed = parseJson<{ questions?: RawQuestion[] }>(generator.text);
+      return normalizeQuestions(parsed.questions ?? [], profile, difficulty).slice(0, n);
     };
 
-    const costUsd = totalCost(usages);
-    if (!questions.length) {
-      return NextResponse.json({
-        error:
-          "Every question failed the check. This can happen at high difficulty. Try again or lower the difficulty.",
-        stats,
-        costUsd,
-        ms: Date.now() - started,
-      });
-    }
-
-    const response: PracticeResponse = {
-      questions,
-      stats,
-      checked,
+    const partial = (batch: Batch, pending: boolean): PracticeResponse => ({
+      questions: batch.questions,
+      removed: batch.removed,
+      stats: batch.stats,
+      checked: batch.checked,
       offline: false,
-      notice: notices.length ? notices.join(" ") : undefined,
-      costUsd,
+      pending,
+      notice: batch.notices.length ? batch.notices.join(" ") : undefined,
+      costUsd: totalCost(usages),
       ms: Date.now() - started,
       models: [...new Set(usages.map((usage) => usage.model))],
-    };
-    return NextResponse.json(response);
-  } catch (error) {
-    return NextResponse.json(
-      {
-        error: `The question writer failed: ${error instanceof Error ? error.message : "unknown error"}`,
-        costUsd: totalCost(usages),
-        ms: Date.now() - started,
-      },
-      { status: 502 },
-    );
-  }
+    });
+
+    try {
+      report({ stage: "writing", count: ask });
+      let batches: Batch[];
+      const notices: string[] = [];
+
+      if (early && ask >= 3) {
+        const focus = profile.skills[0]?.name ?? "";
+        let shownFirst = false;
+        const firstJob = (async () => {
+          const generated = await generate(
+            1,
+            focus ? `This is question 1 of a set of ${ask}. Center it on the skill "${focus}".` : "",
+          );
+          const batch = await checkBatch(generated, avoid, usages);
+          if (batch.questions.length) {
+            shownFirst = true;
+            report({ stage: "first", body: partial(batch, true) });
+          }
+          return batch;
+        })();
+        const restJob = (async () => {
+          const generated = await generate(
+            ask - 1,
+            focus && profile.skills.length > 1
+              ? `These are questions 2 to ${ask} of the set. Another writer covers question 1 on the skill "${focus}", so center these on the other skills.`
+              : `These are questions 2 to ${ask} of the set. Vary the scenarios.`,
+          );
+          if (!shownFirst) report({ stage: "checking", generated: generated.length + 1 });
+          return checkBatch(generated, avoid, usages);
+        })();
+        const results = await Promise.allSettled([firstJob, restJob]);
+        batches = [];
+        for (const result of results) {
+          if (result.status === "fulfilled") batches.push(result.value);
+          else notices.push(`Part of the set could not be written (${errorText(result.reason)}).`);
+        }
+        if (!batches.length) throw results[0].status === "rejected" ? results[0].reason : new Error("No questions.");
+      } else {
+        const generated = await generate(ask, "");
+        if (!generated.length) throw new Error("The model returned no usable questions.");
+        report({ stage: "checking", generated: generated.length });
+        batches = [await checkBatch(generated, avoid, usages)];
+      }
+
+      const merged = mergeBatches(batches);
+      merged.notices.unshift(...notices);
+      const costUsd = totalCost(usages);
+      if (!merged.questions.length) {
+        return NextResponse.json({
+          error:
+            "Every question failed the check. This can happen at high difficulty. Try again or lower the difficulty.",
+          stats: merged.stats,
+          removed: merged.removed,
+          costUsd,
+          ms: Date.now() - started,
+        });
+      }
+      return NextResponse.json(partial(merged, false));
+    } catch (error) {
+      return NextResponse.json(
+        {
+          error: `The question writer failed: ${errorText(error)}`,
+          costUsd: totalCost(usages),
+          ms: Date.now() - started,
+        },
+        { status: 502 },
+      );
+    }
   };
 
   if (request.headers.get("x-progress") !== "1") return run(() => {});

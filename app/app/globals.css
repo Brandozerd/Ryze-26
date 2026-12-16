@@ -1225,3 +1225,26 @@
     scroll-behavior: auto !important;
   }
 }
+
+/* Printable worksheet + answer key (PrintSheet). Hidden on screen; on paper it is the only thing shown. */
+.print-root { display: none; }
+@media print {
+  html, body { background: #fff !important; }
+  body > *:not(.print-root) { display: none !important; }
+  .print-root { display: block; color: #000; font-family: var(--font-dm, system-ui), sans-serif; font-size: 12pt; line-height: 1.45; }
+  .print-head { border-bottom: 1.5pt solid #000; padding-bottom: 6pt; margin-bottom: 12pt; }
+  .print-head h1 { font-size: 18pt; font-weight: 800; margin: 0 0 6pt; }
+  .print-head p { margin: 0; }
+  @page { margin: 16mm; }
+  .print-questions { list-style: decimal; padding-left: 18pt; margin: 0; }
+  .print-questions > li { margin-bottom: 14pt; break-inside: avoid; }
+  .print-passage { font-style: italic; margin: 0 0 4pt; }
+  .print-stem { margin: 0 0 4pt; }
+  .print-options { list-style: none; padding-left: 8pt; margin: 0; }
+  .print-options li { margin: 2pt 0; }
+  .print-key { break-before: page; }
+  .print-key h2 { font-size: 16pt; font-weight: 800; margin: 0 0 8pt; }
+  .print-key ol { list-style: decimal; padding-left: 18pt; }
+  .print-key li { margin-bottom: 6pt; }
+  .print-foot { margin-top: 14pt; font-size: 9pt; color: #444; }
+}

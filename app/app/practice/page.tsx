@@ -11,6 +11,7 @@ import type { PracticeResponse } from "@/lib/types";
 import ProfileEditor from "./ProfileEditor";
 import { STUDY_METHODS, StudyTimer } from "./study-timer";
 import { Btn, Panel, QuestionCard, QualityLine, ScoreView } from "./ui";
+import { PrintSheet } from "./print-sheet";
 import { Dock, TopBar, useStudyStats } from "../chrome";
 import { ICON_LABELS, StudyIcon, iconForName } from "../study-icons";
 import { Typewriter } from "../typewriter";
@@ -32,7 +33,11 @@ async function postJson<T>(url: string, body: unknown): Promise<T> {
 
 
 // Asks for live progress. Falls back to a plain JSON reply (offline sample deck).
-async function postPractice<T>(onStage: ((progress: Progress) => void) | undefined, body: unknown): Promise<T> {
+async function postPractice<T>(
+  onStage: ((progress: Progress) => void) | undefined,
+  body: unknown,
+  onFirst?: (data: T) => void,
+): Promise<T> {
   const response = await fetch("/api/practice", {
     method: "POST",
     headers: { "content-type": "application/json", "x-progress": "1" },
@@ -60,6 +65,10 @@ async function postPractice<T>(onStage: ((progress: Progress) => void) | undefin
         const data = (event.body ?? {}) as T & { error?: string };
         if ((event.status ?? 200) >= 400) throw new Error(data.error ?? `The request failed (${event.status}).`);
         return data;
+      }
+      if (event.stage === "first") {
+        onFirst?.((event.body ?? {}) as T);
+        continue;
       }
       onStage?.(event as Progress);
     }
@@ -393,21 +402,43 @@ export default function PracticePage() {
     setQuizError(null);
     setStudyRunning(false);
     sessionStart.current = Date.now();
+    let shownEarly = false;
+    let earlyStart = 0;
     try {
-      const data = await postPractice<PracticeResponse>(setProgress, {
-        profile,
-        mode: nextMode,
-        count: nextMode === "test" ? count : 4,
-        difficulty,
-        topics: requestTopics,
-      });
+      const data = await postPractice<PracticeResponse>(
+        setProgress,
+        {
+          profile,
+          mode: nextMode,
+          count: nextMode === "test" ? count : 4,
+          difficulty,
+          topics: requestTopics,
+          avoid: pasted,
+          early: nextMode === "test",
+        },
+        (first) => {
+          // Question 1 passed its check before the rest: let the student start on it now.
+          if (token !== requestToken.current || nextMode !== "test" || !first.questions?.length) return;
+          shownEarly = true;
+          setProgress(null);
+          setSession(first);
+          // The clock starts now, sized for the full set; it is corrected when the set arrives.
+          earlyStart = Date.now();
+          const seconds = timed ? count * profile.secondsPerQuestion : 0;
+          testEnd.current = timed ? earlyStart + seconds * 1000 : 0;
+          setTimeLeft(seconds);
+          setTestIndex(0);
+          setPhase("test");
+          window.scrollTo({ top: 0, behavior: "smooth" });
+        },
+      );
       if (token !== requestToken.current) return;
       setSession(data);
       if (nextMode === "test") {
         const seconds = timed ? data.questions.length * profile.secondsPerQuestion : 0;
-        testEnd.current = timed ? Date.now() + seconds * 1000 : 0;
-        setTimeLeft(seconds);
-        setTestIndex(0);
+        testEnd.current = timed ? (shownEarly ? earlyStart : Date.now()) + seconds * 1000 : 0;
+        if (!shownEarly) setTimeLeft(seconds);
+        if (!shownEarly) setTestIndex(0);
         setPhase("test");
       } else {
         setDrillIndex(0);
@@ -415,7 +446,7 @@ export default function PracticePage() {
         setStreak(0);
         setPhase("drill");
       }
-      window.scrollTo({ top: 0, behavior: "smooth" });
+      if (!shownEarly) window.scrollTo({ top: 0, behavior: "smooth" });
     } catch (caught) {
       if (token !== requestToken.current) return;
       setError(caught instanceof Error ? caught.message : "Something went wrong.");
@@ -437,6 +468,7 @@ export default function PracticePage() {
         difficulty: drillDifficulty,
         topics: activeTopics,
         exclude: usedIds,
+        avoid: pasted,
       });
       if (token !== requestToken.current) return;
       if (!data.questions.length) {
@@ -448,6 +480,7 @@ export default function PracticePage() {
           ? {
               ...previous,
               questions: [...previous.questions, ...data.questions],
+              removed: [...(previous.removed ?? []), ...(data.removed ?? [])],
               stats: {
                 generated: previous.stats.generated + data.stats.generated,
                 solvedBlind: previous.stats.solvedBlind + data.stats.solvedBlind,
@@ -471,7 +504,7 @@ export default function PracticePage() {
       fetching.current = false;
       setAdding(false);
     }
-  }, [profile, drillDifficulty, activeTopics, session]);
+  }, [profile, drillDifficulty, activeTopics, session, pasted]);
 
   const beginQuiz = useCallback(async () => {
     if (quizStarting.current) return;
@@ -493,6 +526,7 @@ export default function PracticePage() {
         count,
         difficulty,
         topics: activeTopics,
+        avoid: pasted,
       });
       if (token !== requestToken.current) return; // the student started something else meanwhile
       setSession(data);
@@ -510,7 +544,7 @@ export default function PracticePage() {
       setPhase("study");
       setStudyLeft(0);
     }
-  }, [profile, count, difficulty, activeTopics]);
+  }, [profile, count, difficulty, activeTopics, pasted]);
 
   useEffect(() => {
     if (phase !== "study" || !studyRunning) return;
@@ -1011,6 +1045,10 @@ export default function PracticePage() {
           />
         ) : null}
 
+        {session && !session.offline && mode === "test" ? (
+          <PrintSheet title={profile.name} questions={session.questions} />
+        ) : null}
+
         {tab === "test" && phase === "test" && session ? (
           <div className="load-in mx-auto grid max-w-6xl gap-4 pb-24 lg:grid-cols-[minmax(0,1fr)_20rem]">
             {session.questions[testIndex] ? (
@@ -1084,9 +1122,18 @@ export default function PracticePage() {
                   <span className="nums">{Object.keys(answers).length}</span> of{" "}
                   {session.questions.length} answered
                 </p>
-                <Btn variant="secondary" className="mt-4 w-full" onClick={finish}>
-                  {quizActive ? "Finish quiz" : "Submit test"}
+                <Btn variant="secondary" className="mt-4 w-full" onClick={finish} disabled={session.pending}>
+                  {session.pending ? "Checking the rest…" : quizActive ? "Finish quiz" : "Submit test"}
                 </Btn>
+                {session.offline || session.pending ? null : (
+                  <button
+                    type="button"
+                    className="mt-2 w-full text-center text-xs font-bold text-muted underline underline-offset-2 hover:text-ink"
+                    onClick={() => window.print()}
+                  >
+                    Print as a worksheet with answer key
+                  </button>
+                )}
               </Panel>
 
               <QualityLine
@@ -1096,6 +1143,8 @@ export default function PracticePage() {
                 ms={session.ms}
                 models={session.models}
                 offline={session.offline}
+                removed={session.removed}
+                pending={session.pending}
               />
 
               {session.notice ? (
@@ -1126,6 +1175,8 @@ export default function PracticePage() {
                 <Btn onClick={() => goTo(testIndex + 1)} trailing="→">
                   Next
                 </Btn>
+              ) : session.pending ? (
+                <Btn disabled>Checking the rest…</Btn>
               ) : (
                 <Btn onClick={finish} trailing="→">
                   Finish
@@ -1159,6 +1210,8 @@ export default function PracticePage() {
               ms={session.ms}
               models={session.models}
               offline={session.offline}
+              removed={session.removed}
+              pending={session.pending}
             />
 
             {session.notice ? (
@@ -1238,6 +1291,7 @@ export default function PracticePage() {
                 checked={session.checked}
                 onAgain={() => start(mode)}
                 onDrill={(skill) => start("drill", [skill])}
+                onPrint={mode === "test" && !session.offline ? () => window.print() : undefined}
                 onSetup={() => {
                   setTab("test");
                   setPhase("setup");

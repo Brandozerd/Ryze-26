@@ -29,8 +29,19 @@ export type Usage = {
   ms: number;
 };
 
+export type RemovedQuestion = {
+  stem: string;
+  options: string[];
+  answerIndex: number;
+  reason: string;
+};
+
 export type PracticeResponse = {
   questions: Question[];
+  /** Questions the check threw out, with the reason. */
+  removed?: RemovedQuestion[];
+  /** True while more questions are still being written or checked (early first question). */
+  pending?: boolean;
   stats: QualityStats;
   checked: boolean;
   offline: boolean;
