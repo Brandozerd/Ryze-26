@@ -44,9 +44,10 @@ export default function Home() {
               />
             </h1>
             <p className="mt-4 max-w-lg text-[0.95rem] leading-[1.65] text-muted">
-              Paste questions, or upload a PDF or photo of an old quiz. They become new practice
-              questions in the same format, at the difficulty you choose. Every one is solved blind by a second AI, then checked for a second
-              defensible answer before it reaches you.
+              Your teacher&apos;s quizzes don&apos;t come with practice. Snap an old one, or paste a few
+              questions, and get a new quiz in the same format at the difficulty you choose. A second
+              AI solves every question blind before you see it, and afterward you get told what to
+              focus on.
             </p>
 
             <div className="mt-6 flex flex-wrap items-center gap-3">
