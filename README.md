@@ -1,27 +1,47 @@
 # Format Forge
 
-**Anyone can generate practice questions. Format Forge generates *your* exam.**
+**Every class has its own test. None of them come with practice. Snap an old quiz, get a new one in the same format.**
 
-Paste a few questions, or upload a PDF or a photo of an old quiz. Format Forge reads the format, shows it as a profile you can edit, then writes new, original practice questions in that same format at the difficulty you choose. Before you see a question, a second AI answers it blind and looks for a second right answer; anything that fails is thrown out.
+Upload a photo or PDF of an old quiz, or paste a few questions. Format Forge reads how your teacher writes tests, shows it as a profile you can edit, then writes new practice questions in that format at the difficulty you choose. Before you see a question, a second AI solves it blind and looks for a second right answer; anything that fails is thrown out. When you finish, it tells you what to focus on and drills you on it.
 
-**Live demo:** https://format-forge-iota.vercel.app
+**Try it in 30 seconds:** https://format-forge-iota.vercel.app → **No quiz? Try a sample** → **Make a test in this format**. No sign-up.
 Built for **Ryze Hacks 2026** (AI in Education).
 
-| Upload an old quiz | Watch it check every question | Real math, not raw code |
+| 1. It reads your teacher's format | 2. It checks every question live | 3. It tells you what to fix |
 |---|---|---|
-| ![Upload panel](docs/upload-screenshot.png) | ![Checking steps](docs/checking-steps-phone.png) | ![Math rendering](docs/math-render.png) |
+| ![Format read from a sample quiz](docs/sample-format-read.png) | ![Checking steps](docs/checking-steps-phone.png) | ![Focus next card](docs/focus-next.png) |
 
 ## The problem
 
-Students prepare for *their* test: a teacher's quizzes, an AP exam, the MCAT. Practice books and generic AI quiz tools write in their own house style, so the practice doesn't look like the real thing. And when an AI writes a question, nobody checks that its answer key is right.
+Most of the tests a high school or college student takes are not the SAT. They are chapter quizzes, unit tests and midterms written by one teacher, in one teacher's style. **Those tests come with no practice material at all.**
+
+So students reread notes, which research shows is one of the weakest ways to study, or ask a chatbot for "practice questions," which come out in the chatbot's style, not the teacher's, and nobody checks that the answer key is right. Paid tutors and prep courses can fix this, but most students can't afford them.
+
+## Why this works
+
+- **Practice testing beats rereading.** Taking practice tests improves later recall more than restudying the same material (the "testing effect"; Roediger & Karpicke, 2006, *Psychological Science*).
+- **Practice that matches the real test transfers better.** Memory works best when the way you practice matches the way you're tested ("transfer-appropriate processing"; Morris, Bransford & Franks, 1977).
+
+Format Forge is built on both: lots of practice tests, in the exact form of the real one.
 
 ## How it works
 
-1. **Paste or upload a format.** Two or three questions, a PDF, or a photo of an old quiz. Files are read **on your device**; you review the text and delete names or grades before anything is sent.
+1. **Snap, upload or paste a format.** A photo or PDF of an old quiz, or two or three questions. Files are read **on your device**; you review the text and delete names or grades before anything is sent.
 2. **Read the profile.** Question style, number of choices, the skills tested and the traps the wrong answers use. Edit any of it.
-3. **Practice, checked.** New questions are written at difficulty 1–10. A second AI solves each one without the answer key, and a review looks for a second defensible answer. Both checks run at the same time, and the screen shows each step live. Wrong answers come with a label for the trap they use ("Sign error", "Extreme language") so you learn how tests trick you.
+3. **Practice, checked.** New questions at difficulty 1–10. A second AI solves each one without the answer key while a review looks for a second defensible answer; both run at once and the screen shows each step live. Questions that fail are thrown out before you see them.
+4. **Focus next.** Your score by skill, your weakest skill, the trap you fell for most (with the question it happened on), and a one-click 4-question drill on that skill. This part uses your own answers, not another AI call, so it's instant and can't make things up.
 
-Also: a timed practice test or an adaptive drill (2 right: harder; a miss: easier), results by skill, presets for SAT, ACT, MCAT and classroom quizzes, and study timers that end in a short quiz.
+Also: an adaptive drill (2 right: harder; a miss: easier), presets for SAT, ACT, MCAT and classroom quizzes, study timers that end in a short quiz, and a **Report** button on every question.
+
+## Why not just ask ChatGPT?
+
+| | Chatbot | Format Forge |
+|---|---|---|
+| Starts from your teacher's actual quiz | You'd have to describe it | Snap a photo; it reads the format |
+| Format you can see and edit | No | Profile with skills and traps |
+| Answer key checked before you see it | No | Blind solve + second-answer review; failures thrown out |
+| Honest about errors | No | Measured, and shown next to the badge |
+| Tells you what to study next | Only if you ask | Focus next card + one-click drill |
 
 ## Does the check work? (honest numbers)
 
@@ -30,13 +50,25 @@ On Dec 15 we generated 25 questions on the live site (free AI mode) and worked o
 - The checker threw out **4 of 25**.
 - Of the **21 kept, 18 were correct and unambiguous (86%)**. 3 still had a problem (one factual error, one clear and one debatable second answer).
 
-So the check removes a lot of bad questions, but not all. Treat these as extra practice, and use official practice tests (College Board Bluebook, AAMC, ACT) to measure readiness. We do not claim the scores predict your real exam.
+The app says this next to the *Checked* badge. That's why we aim it at class quizzes, where a flawed practice question costs little and there was no practice before, and not at replacing official SAT, ACT or MCAT practice (College Board Bluebook, AAMC, ACT), which you should still use to measure readiness.
+
+## Built to hold up
+
+- **Backup AI provider.** The live demo runs on Groq's free tier. If Groq is rate-limited or down, each call moves to a backup (Claude when its key is set, otherwise NVIDIA) instead of failing.
+- **Private by design.** PDFs and photos are read in the browser (pdf.js, Tesseract.js). Nothing is stored on our server; progress stays in your browser.
+- **Real math.** KaTeX renders formulas; a repair step keeps LaTeX from breaking the AI's JSON.
 
 ## Built with
 
 - **Next.js 16**, React 19, Tailwind CSS 4, deployed on **Vercel**
-- **AI:** Anthropic Claude (Sonnet to write, Haiku to check) by default; free modes on **Groq** (`openai/gpt-oss-120b`) and **NVIDIA** (GLM-5.3 Flash + Nemotron Lightning). The live demo runs on Groq's free tier.
-- **pdf.js** and **Tesseract.js** to read PDFs and photos in the browser; **KaTeX** for math
+- **AI:** Anthropic Claude (Sonnet to write, Haiku to check) by default; free modes on **Groq** (`openai/gpt-oss-120b`) and **NVIDIA** (GLM-5.3 Flash + Nemotron Lightning)
+- **pdf.js**, **Tesseract.js**, **KaTeX**
+
+## What's next
+
+- **Teachers:** the same tool, pointed the other way. A teacher uploads last year's quiz and hands the class checked practice in the same format.
+- **More languages:** read and write quizzes in Spanish and other languages, for students learning in a second language.
+- **Measure learning, not just accuracy:** compare quiz scores for students who practiced with Format Forge against rereading. We haven't done this yet and don't claim a result.
 
 ## Run it locally
 
@@ -50,8 +82,8 @@ Open http://localhost:3000. With no key it serves a small built-in sample set an
 
 ## Known limits
 
-- Handwriting and blurry photos read poorly; scanned PDFs often have no text (the app says to take a photo instead). PDFs: first 6 pages.
-- The free AI mode writes easier questions than the requested difficulty and is rate-limited (about 8,000 tokens a minute on Groq), so heavy use can slow down or show questions labelled *not checked*.
 - About 1 in 7 kept questions had a problem in our sample (see above).
-- Your pasted or uploaded text goes to the AI provider named on the home page. Nothing is stored on our server; progress stays in your browser.
+- Handwriting and blurry photos read poorly; scanned PDFs often have no text (the app says to take a photo instead). PDFs: first 6 pages.
+- The free AI mode writes easier questions than the requested difficulty and is rate-limited; the NVIDIA backup is slow (minutes, not seconds).
+- Your pasted or uploaded text goes to the AI provider named on the home page.
 - Names like SAT, ACT and MCAT describe formats only. Format Forge is not affiliated with any test maker and never reproduces official questions.
