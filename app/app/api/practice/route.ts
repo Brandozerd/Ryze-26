@@ -596,7 +596,7 @@ export async function POST(request: Request) {
           removed: merged.removed,
           costUsd,
           ms: Date.now() - started,
-        });
+        }, { status: 422 });
       }
       return NextResponse.json(partial(merged, false));
     } catch (error) {

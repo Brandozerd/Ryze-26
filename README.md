@@ -11,6 +11,11 @@ Built for **Ryze Hacks 2026** (AI in Education).
 |---|---|---|
 | ![Format read from a sample quiz](docs/sample-format-read.png) | ![Checking steps](docs/checking-steps-phone.png) | ![Focus next card](docs/focus-next.png) |
 
+## Early results
+
+- **Our own exam.** We (the founders) usually score 60–70% on our class tests. For a real upcoming exam, we practiced with Format Forge, and every one of us scored between 90 and 100. This is a small result from the people who built it, not a study: we can't separate the app from the fact that we also studied harder. A real comparison against rereading is on our list below.
+- **A teacher tried it.** Our AP Computer Science A teacher tried Format Forge and approved it.
+
 ## The problem
 
 Most of the tests a high school or college student takes are not the SAT. They are chapter quizzes, unit tests and midterms written by one teacher, in one teacher's style. **Those tests come with no practice material at all.**
@@ -88,7 +93,7 @@ The app says this next to the *Checked* badge. That's why we aim it at class qui
 
 - **Teachers:** printing a checked worksheet with a key works today. Next is a share link, so a whole class practices the same checked set online.
 - **More languages:** read and write quizzes in Spanish and other languages, for students learning in a second language.
-- **Measure learning, not just accuracy:** compare quiz scores for students who practiced with Format Forge against rereading. We haven't done this yet and don't claim a result.
+- **Measure learning, not just accuracy:** compare quiz scores for students who practiced with Format Forge against rereading. Beyond our own early result above, we haven't done this yet and don't claim more.
 
 ## Run it locally
 
