@@ -57,6 +57,10 @@ const BACKUP: "anthropic" | OpenProvider | null =
     ? "groq"
     : null;
 
+// A stalled provider must not hang the request: give up after this long so the backup provider
+// or the built-in sample set takes over.
+const TIMEOUT_MS = Number(process.env.AI_TIMEOUT_MS ?? 40000);
+
 export function hasKey(): boolean {
   return Boolean(keyFor(PROVIDER));
 }
@@ -92,6 +96,7 @@ async function callAnthropic(options: CallOptions): Promise<{ text: string; usag
   const started = Date.now();
   const res = await fetch(API, {
     method: "POST",
+    signal: AbortSignal.timeout(TIMEOUT_MS),
     headers: {
       "content-type": "application/json",
       "x-api-key": key,
@@ -165,6 +170,7 @@ async function callOpenStyle(
 
   const started = Date.now();
   const send = () => fetch(cfg.url, {
+    signal: AbortSignal.timeout(TIMEOUT_MS),
     method: "POST",
     headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
     body: JSON.stringify({
