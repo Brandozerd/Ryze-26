@@ -119,6 +119,7 @@
   --color-ink: var(--ink-primary);
   --color-muted: var(--ink-secondary);
   --color-honey: var(--accent-primary);
+  --color-honey-soft: var(--honey-soft);
   --color-caramel: var(--accent-secondary);
   --color-sakura: var(--accent-seasonal);
   --color-cta: var(--btn-cta);

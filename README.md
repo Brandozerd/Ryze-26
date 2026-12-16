@@ -28,9 +28,10 @@ Format Forge is built on both: lots of practice tests, in the exact form of the 
 
 1. **Snap, upload or paste a format.** A photo or PDF of an old quiz, or two or three questions. Files are read **on your device**; you review the text and delete names or grades before anything is sent.
 2. **Read the profile.** Question style, number of choices, the skills tested and the traps the wrong answers use. Edit any of it.
-3. **Practice, checked.** New questions at difficulty 1–10. A second AI solves each one without the answer key while a review looks for a second defensible answer; both run at once and the screen shows each step live. Questions that fail are thrown out before you see them, and **Why it was removed** shows each one with the reason (the blind solver picked a different answer, a second defensible answer, or too close to a question on your own quiz). Question 1 is written and checked on its own, so you can start while the rest are still being checked.
-4. **Print it (for teachers too).** One click prints the checked test as a worksheet, with the answer key and explanations on a separate page. A teacher can upload last year's quiz and hand the class fresh practice in the same format.
-5. **Focus next.** Your score by skill, your weakest skill, the trap you fell for most (with the question it happened on), and a one-click 4-question drill on that skill. This part uses your own answers, not another AI call, so it's instant and can't make things up.
+3. **Practice, checked.** New questions at difficulty 1–10. A second AI solves each one without the answer key while a review looks for a second defensible answer; both run at once and the screen shows each step live. Questions that fail are thrown out before you see them, and **Why it was removed** shows each one with the reason (the blind solver picked a different answer, a second defensible answer, or too close to a question on your own quiz). Question 1 is written and checked on its own, so you can start while the rest are still being checked. If the check removes some, replacements are written and checked so you still get the set you asked for.
+4. **Optional: your class notes.** Paste a public Google Docs or Slides link and every question stays on what it covers, still in your teacher's format. Private links get a clear message to share it or upload a PDF instead.
+5. **Print it (for teachers too).** One click prints the checked test as a worksheet, with the answer key and explanations on a separate page. A teacher can upload last year's quiz and hand the class fresh practice in the same format.
+6. **Focus next.** Your score by skill, your weakest skill, the trap you fell for most (with the question it happened on), and a one-click 4-question drill on that skill. This part uses your own answers, not another AI call, so it's instant and can't make things up.
 
 Also: an adaptive drill (2 right: harder; a miss: easier), presets for SAT, ACT, MCAT and classroom quizzes, study timers that end in a short quiz, a text-size button (3 sizes, saved), and a **Report** button on every question.
 
@@ -43,6 +44,20 @@ Also: an adaptive drill (2 right: harder; a miss: easier), presets for SAT, ACT,
 | Answer key checked before you see it | No | Blind solve + second-answer review; failures thrown out |
 | Honest about errors | No | Measured, and shown next to the badge |
 | Tells you what to study next | Only if you ask | Focus next card + one-click drill |
+
+### What about Khan Academy and Quizlet?
+
+They're great, and we don't try to replace them. **Khan Academy teaches you the material. Quizlet drills the facts. Format Forge practices your teacher's test.**
+
+| | Khan Academy | Quizlet | Format Forge |
+|---|---|---|---|
+| Teaches a subject from scratch | **Yes**, people-written lessons and videos | Some | No: use Khan for that |
+| Flashcards and long-term review | Some | **Yes** | No |
+| Practice in *your teacher's* format (wording, choices, traps) | No, its own questions | No, your cards and notes | **Yes** |
+| AI answer keys checked by a second AI before you see them, with the reason any were removed | Not applicable (people-written) | Not that we could find | **Yes** |
+| Quiz on your own class slides or notes, in that format | No | Notes yes, teacher's format no | **Yes** (public Google Docs or Slides link) |
+
+Based on their public pages as of Dec 16, 2026, as far as we know; tell us if we got something wrong.
 
 ### And other study apps?
 
@@ -60,7 +75,7 @@ The app says this next to the *Checked* badge. That's why we aim it at class qui
 ## Built to hold up
 
 - **Backup AI provider.** The live demo runs on Groq's free tier. If Groq is rate-limited or down, each call moves to a backup (Claude when its key is set, otherwise NVIDIA) instead of failing.
-- **Private by design.** PDFs and photos are read in the browser (pdf.js, Tesseract.js). Nothing is stored on our server; progress stays in your browser.
+- **Private by design.** PDFs and photos are read in the browser (pdf.js, Tesseract.js). Only the text you approve (your quiz text, plus a Google Docs or Slides link's text if you add one) is sent to the AI to write and check questions. Nothing is stored on our server; progress stays in your browser.
 - **Real math.** KaTeX renders formulas; a repair step keeps LaTeX from breaking the AI's JSON.
 
 ## Built with

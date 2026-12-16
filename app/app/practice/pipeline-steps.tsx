@@ -1,16 +1,21 @@
 "use client";
-export type Progress = { stage: "writing" | "checking"; count?: number; generated?: number } | null;
+export type Progress = { stage: "writing" | "checking" | "refill"; count?: number; generated?: number; missing?: number } | null;
 
 type State = "done" | "active" | "waiting";
 
 // Shows the real steps the server reports while it writes and checks questions.
 // The blind solve and the ambiguity check run at the same time, so they light up together.
 export function PipelineSteps({ progress, quiz }: { progress: Progress; quiz: boolean }) {
-  const checking = progress?.stage === "checking";
+  const refill = progress?.stage === "refill";
+  const checking = progress?.stage === "checking" || refill;
   const steps: { label: string; detail?: string; state: State }[] = [
     {
-      label: checking ? `Wrote ${progress?.generated ?? ""} questions` : `Writing ${quiz ? "your quiz" : "the questions"}`,
-      state: checking ? "done" : "active",
+      label: refill
+        ? `Replacing ${progress?.missing ?? ""} that failed the check`
+        : checking
+          ? `Wrote ${progress?.generated ?? ""} questions`
+          : `Writing ${quiz ? "your quiz" : "the questions"}`,
+      state: refill ? "active" : checking ? "done" : "active",
     },
     {
       label: "Solving each one blind",
