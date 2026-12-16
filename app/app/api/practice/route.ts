@@ -262,12 +262,14 @@ export async function POST(request: Request) {
     const [blindResult, reviewResult] = await Promise.allSettled([
       callClaude({
         model: MODELS.check,
+        role: "check",
         system: BLIND_SYSTEM,
         user: blindInput,
         maxTokens: 1500,
       }),
       callClaude({
         model: MODELS.check,
+        role: "check",
         system: AMBIGUITY_SYSTEM,
         user: JSON.stringify({
           questions: questions.map((question) => ({
