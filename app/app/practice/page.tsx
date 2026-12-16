@@ -376,8 +376,8 @@ export default function PracticePage() {
     }
   }
 
-  async function start(nextMode: Mode) {
-    const requestTopics = [...topics];
+  async function start(nextMode: Mode, topicsOverride?: string[]) {
+    const requestTopics = topicsOverride ?? [...topics];
     const token = ++requestToken.current;
     setMode(nextMode);
     setActiveTopics(requestTopics);
@@ -1237,6 +1237,7 @@ export default function PracticePage() {
                 answers={answers}
                 checked={session.checked}
                 onAgain={() => start(mode)}
+                onDrill={(skill) => start("drill", [skill])}
                 onSetup={() => {
                   setTab("test");
                   setPhase("setup");

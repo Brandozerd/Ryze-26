@@ -278,6 +278,49 @@ export function QuestionCard({
 
 const SKILL_COLORS = ["#f5b841", "#ee96a8", "#a8d8ea", "#d3c4eb", "#bde3ce"];
 
+// The coach: picks the weakest skill and the trap missed most, from this test's own answers.
+// No AI call, so it is instant and cannot make things up.
+function focusNext(
+  questions: Question[],
+  answers: Record<string, number>,
+  bySkill: Map<string, { right: number; total: number }>,
+): { headline: string; detail?: string; skill?: string } | null {
+  if (!questions.length) return null;
+  const missed = questions.filter((q) => answers[q.id] !== q.answerIndex);
+  if (!missed.length) {
+    return {
+      headline: "No misses. You are ready for harder questions.",
+      detail: "Turn the difficulty up a step and practice again.",
+    };
+  }
+  let weakest: { skill: string; right: number; total: number } | null = null;
+  for (const [skill, row] of bySkill) {
+    if (row.right === row.total) continue;
+    const worse =
+      !weakest ||
+      row.right / row.total < weakest.right / weakest.total ||
+      (row.right / row.total === weakest.right / weakest.total && row.total > weakest.total);
+    if (worse) weakest = { skill, ...row };
+  }
+  const trapCounts = new Map<string, number>();
+  for (const q of missed) if (q.trap) trapCounts.set(q.trap, (trapCounts.get(q.trap) ?? 0) + 1);
+  const [trap, trapCount] = [...trapCounts.entries()].sort((a, b) => b[1] - a[1])[0] ?? [];
+  const example = missed.find((q) => q.trap === trap);
+  const trapNote = example?.trapNote ? `On question ${questions.indexOf(example) + 1}: ${example.trapNote}` : "";
+  return {
+    headline: weakest
+      ? `Your weakest area is ${weakest.skill} (${weakest.right} of ${weakest.total} right).`
+      : "Review the questions you missed below.",
+    detail:
+      trap && trapCount
+        ? `${trapCount > 1 ? `You fell for “${trap}” ${trapCount} times.` : `Watch for “${trap}”.`}${
+            trapNote ? ` ${trapNote}` : ""
+          }`
+        : undefined,
+    skill: weakest?.skill,
+  };
+}
+
 export function ScoreView({
   title,
   questions,
@@ -285,6 +328,7 @@ export function ScoreView({
   checked,
   onAgain,
   onSetup,
+  onDrill,
 }: {
   title: string;
   questions: Question[];
@@ -292,6 +336,7 @@ export function ScoreView({
   checked: boolean;
   onAgain: () => void;
   onSetup: () => void;
+  onDrill?: (skill: string) => void;
 }) {
   const correct = questions.filter((q) => answers[q.id] === q.answerIndex).length;
   const percent = questions.length ? Math.round((correct / questions.length) * 100) : 0;
@@ -303,8 +348,26 @@ export function ScoreView({
     bySkill.set(question.skill, row);
   }
 
+  const focus = focusNext(questions, answers, bySkill);
+
   return (
     <div className="space-y-4">
+      {focus ? (
+        <Panel innerClassName="flex flex-wrap items-center justify-between gap-4 p-5 sm:px-8">
+          <div className="min-w-0 flex-1">
+            <p className="eyebrow">Focus next</p>
+            <p className="mt-1.5 text-base font-bold leading-snug">{focus.headline}</p>
+            {focus.detail ? (
+              <p className="mt-1 text-sm leading-[1.6] text-muted"><MathText text={focus.detail} /></p>
+            ) : null}
+          </div>
+          {focus.skill && onDrill ? (
+            <Btn onClick={() => onDrill(focus.skill!)} trailing="→">
+              Drill {focus.skill}
+            </Btn>
+          ) : null}
+        </Panel>
+      ) : null}
       <Panel innerClassName="p-5 sm:p-8">
         <div className="flex flex-wrap items-end justify-between gap-5">
           <div>
