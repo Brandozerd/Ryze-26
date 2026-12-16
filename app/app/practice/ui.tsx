@@ -2,7 +2,7 @@
 
 import type { ReactNode } from "react";
 import { MathText } from "./math-text";
-import type { QualityStats, Question } from "@/lib/types";
+import type { QualityStats, Question, RemovedQuestion } from "@/lib/types";
 import { formatUsd } from "@/lib/format";
 
 export function Panel({
@@ -110,6 +110,8 @@ export function QualityLine({
   ms,
   models,
   offline,
+  removed,
+  pending,
 }: {
   stats: QualityStats;
   checked: boolean;
@@ -117,6 +119,8 @@ export function QualityLine({
   ms: number;
   models: string[];
   offline: boolean;
+  removed?: RemovedQuestion[];
+  pending?: boolean;
 }) {
   return (
     <Panel innerClassName="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-2.5">
@@ -135,6 +139,12 @@ export function QualityLine({
             <>
               <span className="h-1 w-1 rounded-full bg-current" />
               <span className="text-warn">removed {stats.thrownOut}</span>
+            </>
+          ) : null}
+          {pending ? (
+            <>
+              <span className="h-1 w-1 rounded-full bg-current" />
+              <span>checking the rest…</span>
             </>
           ) : null}
         </p>
@@ -156,6 +166,23 @@ export function QualityLine({
           Checked means a second AI solved it blind and looked for a second right answer. Not perfect: in our
           test, 18 of 21 checked questions were fully right. Report anything that looks off.
         </p>
+      ) : null}
+      {removed?.length ? (
+        <details className="basis-full rounded-[12px] border-[1.5px] border-warn/40 bg-warn-soft/60 px-3 py-2 text-xs">
+          <summary className="cursor-pointer font-bold text-warn">
+            Why {removed.length === 1 ? "1 question was" : `${removed.length} questions were`} removed
+          </summary>
+          <ul className="mt-2 space-y-2.5">
+            {removed.map((item, index) => (
+              <li key={index} className="leading-[1.55]">
+                <span className="line-clamp-2 font-semibold text-ink">
+                  <MathText text={item.stem} />
+                </span>
+                <span className="mt-0.5 block text-warn">{item.reason}</span>
+              </li>
+            ))}
+          </ul>
+        </details>
       ) : null}
     </Panel>
   );
@@ -329,6 +356,7 @@ export function ScoreView({
   onAgain,
   onSetup,
   onDrill,
+  onPrint,
 }: {
   title: string;
   questions: Question[];
@@ -337,6 +365,7 @@ export function ScoreView({
   onAgain: () => void;
   onSetup: () => void;
   onDrill?: (skill: string) => void;
+  onPrint?: () => void;
 }) {
   const correct = questions.filter((q) => answers[q.id] === q.answerIndex).length;
   const percent = questions.length ? Math.round((correct / questions.length) * 100) : 0;
@@ -382,6 +411,11 @@ export function ScoreView({
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
+            {onPrint ? (
+              <Btn variant="secondary" onClick={onPrint}>
+                Print with key
+              </Btn>
+            ) : null}
             <Btn variant="secondary" onClick={onSetup}>
               Change format
             </Btn>

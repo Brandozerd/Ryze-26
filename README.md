@@ -28,8 +28,9 @@ Format Forge is built on both: lots of practice tests, in the exact form of the 
 
 1. **Snap, upload or paste a format.** A photo or PDF of an old quiz, or two or three questions. Files are read **on your device**; you review the text and delete names or grades before anything is sent.
 2. **Read the profile.** Question style, number of choices, the skills tested and the traps the wrong answers use. Edit any of it.
-3. **Practice, checked.** New questions at difficulty 1–10. A second AI solves each one without the answer key while a review looks for a second defensible answer; both run at once and the screen shows each step live. Questions that fail are thrown out before you see them.
-4. **Focus next.** Your score by skill, your weakest skill, the trap you fell for most (with the question it happened on), and a one-click 4-question drill on that skill. This part uses your own answers, not another AI call, so it's instant and can't make things up.
+3. **Practice, checked.** New questions at difficulty 1–10. A second AI solves each one without the answer key while a review looks for a second defensible answer; both run at once and the screen shows each step live. Questions that fail are thrown out before you see them, and **Why it was removed** shows each one with the reason (the blind solver picked a different answer, a second defensible answer, or too close to a question on your own quiz). Question 1 is written and checked on its own, so you can start while the rest are still being checked.
+4. **Print it (for teachers too).** One click prints the checked test as a worksheet, with the answer key and explanations on a separate page. A teacher can upload last year's quiz and hand the class fresh practice in the same format.
+5. **Focus next.** Your score by skill, your weakest skill, the trap you fell for most (with the question it happened on), and a one-click 4-question drill on that skill. This part uses your own answers, not another AI call, so it's instant and can't make things up.
 
 Also: an adaptive drill (2 right: harder; a miss: easier), presets for SAT, ACT, MCAT and classroom quizzes, study timers that end in a short quiz, a text-size button (3 sizes, saved), and a **Report** button on every question.
 
@@ -70,7 +71,7 @@ The app says this next to the *Checked* badge. That's why we aim it at class qui
 
 ## What's next
 
-- **Teachers:** the same tool, pointed the other way. A teacher uploads last year's quiz and hands the class checked practice in the same format.
+- **Teachers:** printing a checked worksheet with a key works today. Next is a share link, so a whole class practices the same checked set online.
 - **More languages:** read and write quizzes in Spanish and other languages, for students learning in a second language.
 - **Measure learning, not just accuracy:** compare quiz scores for students who practiced with Format Forge against rereading. We haven't done this yet and don't claim a result.
 
