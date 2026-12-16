@@ -1615,6 +1615,12 @@ export default function PracticePage() {
                   </Btn>
                 </div>
               )}
+              {material && profile.source === "preset" && ["SAT", "ACT", "MCAT"].includes(profile.name) ? (
+                <p className="mt-1.5 text-[11px] font-semibold leading-[1.5] text-muted">
+                  Your format is {profile.name}, so questions will look like {profile.name} items. For class notes, read
+                  your teacher&rsquo;s quiz in Edit first, or pick a classroom format.
+                </p>
+              ) : null}
               {linkError ? (
                 <p id="material-error" role="alert" className="mt-1.5 text-[11px] font-semibold leading-[1.5] text-warn">
                   {linkError}
