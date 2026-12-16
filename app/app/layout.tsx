@@ -21,7 +21,7 @@ export const metadata: Metadata = {
     "Paste questions in any format. Format Forge learns the shape, writes original practice questions, and checks each one before you see it.",
 };
 
-const THEME_SCRIPT = `try{var m={"espresso":"#f2dc88","cool":"#c9ddd4","midnight":"#23202b"};var t=localStorage.getItem("ff-theme");if(m[t]){document.documentElement.dataset.theme=t;var e=document.querySelector('meta[name="theme-color"]');if(e)e.setAttribute("content",m[t])}}catch(e){}`;
+const THEME_SCRIPT = `try{var m={"espresso":"#f2dc88","cool":"#c9ddd4","midnight":"#23202b"};var t=localStorage.getItem("ff-theme");if(m[t]){document.documentElement.dataset.theme=t;var e=document.querySelector('meta[name="theme-color"]');if(e)e.setAttribute("content",m[t])}var z=localStorage.getItem("ff-text");if(z==="lg"||z==="xl")document.documentElement.dataset.text=z}catch(e){}`;
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (

@@ -35,6 +35,58 @@ function readTheme(): ThemeId {
   return saved === "cool" || saved === "midnight" ? saved : "espresso";
 }
 
+// Text size for readers who need bigger type. The whole UI is sized in rem, so changing the
+// root font size scales everything. Saved like the theme and applied before first paint.
+const TEXT_SIZES = [
+  { id: "normal", label: "Normal" },
+  { id: "lg", label: "Large" },
+  { id: "xl", label: "Larger" },
+] as const;
+type TextSizeId = (typeof TEXT_SIZES)[number]["id"];
+const TEXT_EVENT = "ff-text-size";
+
+function readTextSize(): TextSizeId {
+  const saved = document.documentElement.getAttribute("data-text");
+  return saved === "lg" || saved === "xl" ? saved : "normal";
+}
+
+function subscribeTextSize(onChange: () => void) {
+  window.addEventListener(TEXT_EVENT, onChange);
+  return () => window.removeEventListener(TEXT_EVENT, onChange);
+}
+
+export function TextSizeButton() {
+  const size = useSyncExternalStore(subscribeTextSize, readTextSize, () => "normal" as TextSizeId);
+  const index = TEXT_SIZES.findIndex((item) => item.id === size);
+  const next = TEXT_SIZES[(index + 1) % TEXT_SIZES.length];
+
+  function cycle() {
+    if (next.id === "normal") document.documentElement.removeAttribute("data-text");
+    else document.documentElement.setAttribute("data-text", next.id);
+    try {
+      window.localStorage.setItem("ff-text", next.id);
+    } catch {
+      // A size that does not save still works for this visit.
+    }
+    window.dispatchEvent(new Event(TEXT_EVENT));
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={cycle}
+      className="nav-link"
+      aria-label={`Text size: ${TEXT_SIZES[index].label}. Switch to ${next.label}.`}
+      title={`Text size: ${TEXT_SIZES[index].label}`}
+    >
+      <span aria-hidden="true">
+        A<span className="text-[1.15em]">A</span>
+        {size !== "normal" ? <span className="ml-0.5 text-[0.7em]">{size === "lg" ? "+" : "++"}</span> : null}
+      </span>
+    </button>
+  );
+}
+
 export function ThemeSwitch() {
   const theme = useSyncExternalStore(subscribeTheme, readTheme, () => "espresso" as ThemeId);
   const { refs: chips, pill } = usePill(theme);
@@ -127,6 +179,7 @@ export function TopBar({ active }: { active?: "home" | "test" }) {
               </Link>
             </nav>
             <ThemeSwitch />
+            <TextSizeButton />
           </div>
           <div className="hidden flex-wrap items-center gap-1.5 sm:flex">
             <span className="pill pill-season" title="This season's badge">

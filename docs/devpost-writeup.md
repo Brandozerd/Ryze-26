@@ -1,6 +1,8 @@
 # Devpost write-up (draft, paste and edit)
 
-Devpost's standard sections, filled in. Rewrite anything in your own words. **Fill in or delete every [bracket]. Never put in numbers or quotes you didn't actually get.**
+Devpost's standard sections, filled in and ready to paste. Rewrite anything in your own words.
+
+**Optional, only if real:** if classmates tried it, add one line under *Accomplishments*, like: "N classmates tried it on a real quiz; X said it matched their teacher's style." If you have a real story of a quiz that went badly because the practice didn't match, add one sentence to *Inspiration*. Never put in numbers or quotes you didn't actually get.
 
 **Tagline (one line):** Snap an old quiz, get a new one in the same format, checked before you see it.
 
@@ -10,7 +12,7 @@ Devpost's standard sections, filled in. Rewrite anything in your own words. **Fi
 
 ## Inspiration
 
-Most of the tests we take aren't the SAT. They're chapter quizzes and unit tests written by one teacher, in one teacher's style, and they come with no practice at all. So we reread our notes (one of the weakest ways to study) or ask a chatbot for practice questions that look nothing like our teacher's and might have the wrong answer key. [One sentence of your own: a real quiz that went badly because the practice didn't match.]
+Most of the tests we take aren't the SAT. They're chapter quizzes and unit tests written by one teacher, in one teacher's style, and they come with no practice at all. So we reread our notes (one of the weakest ways to study) or ask a chatbot for practice questions that look nothing like our teacher's and might have the wrong answer key.
 
 ## What it does
 
@@ -21,7 +23,7 @@ Most of the tests we take aren't the SAT. They're chapter quizzes and unit tests
 
 ## How we built it
 
-Next.js 16, React 19 and Tailwind on Vercel. Photos and PDFs are read in the browser (Tesseract.js, pdf.js), so files never leave your device; you review the text before anything is sent. The AI writes questions as JSON, then two checks run in parallel and stream progress to the screen. It runs on Claude, or on Groq's free tier with an automatic backup provider if Groq is rate-limited. KaTeX renders math.
+Next.js 16, React 19 and Tailwind on Vercel. Photos and PDFs are read in the browser (Tesseract.js, pdf.js), so files never leave your device; you review the text before anything is sent. The AI writes questions as JSON, then two checks run in parallel and stream progress to the screen. The live demo runs on Groq's free tier, with an automatic backup provider if Groq is rate-limited; the code also runs on Claude. KaTeX renders math.
 
 ## Challenges we ran into
 
@@ -32,12 +34,11 @@ Next.js 16, React 19 and Tailwind on Vercel. Photos and PDFs are read in the bro
 ## Accomplishments we're proud of
 
 - We hand-checked every kept question from a 25-question live run: the checker removed 4, and **18 of the 21 kept were fully correct (86%)**. We show that number in the app, right next to the *Checked* badge.
-- [Real classmate results, e.g. "N classmates tried it on a real quiz; X said it matched their teacher's style." Delete if you have none.]
 - It goes from a phone photo to a checked practice test in about 10–15 seconds.
 
 ## What we learned
 
-"AI-generated" isn't the hard part; "AI-generated and correct" is. Being honest about the error rate made the product better: it's why we pointed it at class quizzes, where there was no practice before, instead of trying to replace official SAT or MCAT practice.
+"AI-generated" isn't the hard part; "AI-generated and correct" is. Other study apps also make practice from past exams, but we couldn't find one that says how it checks its answer keys, so that's what we focused on. Being honest about the error rate made the product better: it's why we pointed it at class quizzes, where there was no practice before, instead of trying to replace official SAT or MCAT practice.
 
 ## What's next for Format Forge
 
