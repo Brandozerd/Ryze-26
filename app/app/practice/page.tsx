@@ -182,6 +182,13 @@ export default function PracticePage() {
   const [topics, setTopics] = useState<string[]>([]);
   const [topicDraft, setTopicDraft] = useState("");
   const [activeTopics, setActiveTopics] = useState<string[]>([]);
+  // Study material read from a public Google Doc or Slides link.
+  const [material, setMaterial] = useState<
+    { kind: string; title: string; text: string; words: number; trimmed: boolean } | null
+  >(null);
+  const [linkDraft, setLinkDraft] = useState("");
+  const [linkLoading, setLinkLoading] = useState(false);
+  const [linkError, setLinkError] = useState<string | null>(null);
   const [readNotice, setReadNotice] = useState<string | null>(null);
 
   const [mode, setMode] = useState<Mode>("test");
@@ -330,6 +337,27 @@ export default function PracticePage() {
     setTopicDraft("");
   }
 
+  async function loadLink() {
+    if (!linkDraft.trim() || linkLoading) return;
+    setLinkLoading(true);
+    setLinkError(null);
+    try {
+      const response = await fetch("/api/material", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ link: linkDraft }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error ?? "Could not read that link.");
+      setMaterial(data);
+      setLinkDraft("");
+    } catch (caught) {
+      setLinkError(caught instanceof Error ? caught.message : "Could not read that link.");
+    } finally {
+      setLinkLoading(false);
+    }
+  }
+
   function removeTopic(topic: string) {
     setTopics((current) => current.filter((item) => item !== topic));
   }
@@ -415,6 +443,7 @@ export default function PracticePage() {
           topics: requestTopics,
           avoid: pasted,
           early: nextMode === "test",
+          material: material?.text,
         },
         (first) => {
           // Question 1 passed its check before the rest: let the student start on it now.
@@ -469,6 +498,7 @@ export default function PracticePage() {
         topics: activeTopics,
         exclude: usedIds,
         avoid: pasted,
+        material: material?.text,
       });
       if (token !== requestToken.current) return;
       if (!data.questions.length) {
@@ -504,7 +534,7 @@ export default function PracticePage() {
       fetching.current = false;
       setAdding(false);
     }
-  }, [profile, drillDifficulty, activeTopics, session, pasted]);
+  }, [profile, drillDifficulty, activeTopics, session, pasted, material]);
 
   const beginQuiz = useCallback(async () => {
     if (quizStarting.current) return;
@@ -527,6 +557,7 @@ export default function PracticePage() {
         difficulty,
         topics: activeTopics,
         avoid: pasted,
+        material: material?.text,
       });
       if (token !== requestToken.current) return; // the student started something else meanwhile
       setSession(data);
@@ -544,7 +575,7 @@ export default function PracticePage() {
       setPhase("study");
       setStudyLeft(0);
     }
-  }, [profile, count, difficulty, activeTopics, pasted]);
+  }, [profile, count, difficulty, activeTopics, pasted, material]);
 
   useEffect(() => {
     if (phase !== "study" || !studyRunning) return;
@@ -1534,6 +1565,60 @@ export default function PracticePage() {
                     </button>
                   ))}
                 </div>
+              ) : null}
+            </div>
+
+            <div className="mt-4">
+              <div className="flex items-center justify-between text-xs font-bold text-muted">
+                <label htmlFor="material-link">Notes or slides link</label>
+                <span>Optional</span>
+              </div>
+              <p className="mt-0.5 text-[11px] font-semibold leading-[1.5] text-muted">
+                Paste a Google Docs or Slides link shared as &ldquo;Anyone with the link&rdquo;. Questions stay on
+                what it covers, in your teacher&rsquo;s format. Its text goes to the AI to write questions; nothing is
+                stored.
+              </p>
+              {material ? (
+                <div className="mt-2 flex items-center justify-between gap-2 rounded-[12px] border-[1.5px] border-ink bg-honey-soft px-3 py-2 text-xs font-semibold">
+                  <span className="min-w-0 truncate">
+                    {material.kind}: {material.title} · <span className="nums">{material.words}</span> words
+                    {material.trimmed ? " (first part used)" : ""}
+                  </span>
+                  <button
+                    type="button"
+                    className="shrink-0 font-bold underline underline-offset-2"
+                    onClick={() => setMaterial(null)}
+                  >
+                    Remove
+                  </button>
+                </div>
+              ) : (
+                <div className="mt-2 flex gap-2">
+                  <input
+                    id="material-link"
+                    type="url"
+                    inputMode="url"
+                    value={linkDraft}
+                    onChange={(event) => setLinkDraft(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") {
+                        event.preventDefault();
+                        void loadLink();
+                      }
+                    }}
+                    placeholder="https://docs.google.com/presentation/d/…"
+                    aria-describedby={linkError ? "material-error" : undefined}
+                    className="field min-w-0 flex-1"
+                  />
+                  <Btn variant="secondary" onClick={() => void loadLink()} disabled={!linkDraft.trim() || linkLoading}>
+                    {linkLoading ? "Reading…" : "Use"}
+                  </Btn>
+                </div>
+              )}
+              {linkError ? (
+                <p id="material-error" role="alert" className="mt-1.5 text-[11px] font-semibold leading-[1.5] text-warn">
+                  {linkError}
+                </p>
               ) : null}
             </div>
 
